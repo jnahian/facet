@@ -286,10 +286,12 @@ struct CaptureInfo: Decodable, Identifiable, Sendable {
     let url: String
     let fileName: String
     let size: Int64?
+    let mime: String?
     /// Nil until the server has answered.
     let resumable: Bool?
     let category: String
     let saveDir: String
+    let description: String
     let probing: Bool
     let probeError: String?
     /// A file of this name is already in the folder.
@@ -298,6 +300,14 @@ struct CaptureInfo: Decodable, Identifiable, Sendable {
     let needsAuth: Bool
     /// The item in the list that already has this address.
     let already: String?
+}
+
+/// How far a file of a ZIP downloaded on its own has come (the Download File sheet).
+struct ZipProgress: Decodable, Sendable {
+    let captureId: String
+    let index: Int
+    /// Unpacked bytes written.
+    let done: Int64
 }
 
 /// Several links to choose from: a range of addresses, a pasted list or a page's links.
@@ -351,6 +361,7 @@ enum CoreEvent: Decodable, Sendable {
     case batch(BatchInfo)
     case toolsProgress(ToolProgress)
     case mediaJob(MediaJob)
+    case zipProgress(ZipProgress)
     case torrent(String)
     /// A Hugging Face model's name or link ("": search), for the Download a Model sheet.
     case model(String)
@@ -421,6 +432,7 @@ enum CoreEvent: Decodable, Sendable {
         case "batchRequested": self = .batch(try payload())
         case "toolsProgress": self = .toolsProgress(try payload())
         case "mediaJob": self = .mediaJob(try payload())
+        case "zipProgress": self = .zipProgress(try payload())
         case "openTorrent": self = .torrent((try payload() as Torrent).source)
         case "openModel": self = .model((try payload() as Torrent).source)
         case "clipboardUrls": self = .clipboard(try payload())

@@ -12,6 +12,7 @@ crate-type = ["staticlib"]
 
 [dependencies]
 prism-core = { workspace = true }
+prism-engine = { workspace = true }
 prism-native-host = { path = "../prism-native-host", default-features = false }
 tokio = { workspace = true }
 serde = { workspace = true }

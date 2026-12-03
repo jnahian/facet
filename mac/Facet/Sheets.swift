@@ -6,6 +6,14 @@ struct AddURLSheet: View {
     @State private var url = ""
     @State private var error: String?
     @State private var busy = false
+    /// What the range in the address makes, as the core expands it.
+    @State private var range: RangePreview?
+
+    private struct RangePreview: Decodable, Sendable {
+        let count: Int
+        let first: String
+        let last: String
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -16,6 +24,14 @@ struct AddURLSheet: View {
                 .onSubmit(add)
             Text("Several addresses, or a range such as photo-[001-120].jpg, give a list to choose from.")
                 .font(.callout).foregroundStyle(.secondary)
+            if let range {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(range.first).lineLimit(1).truncationMode(.middle)
+                    Text("… \(range.count) addresses …").foregroundStyle(.secondary)
+                    Text(range.last).lineLimit(1).truncationMode(.middle)
+                }
+                .font(.callout.monospaced())
+            }
             if let error {
                 Text(error).font(.callout).foregroundStyle(.red)
             }
@@ -35,6 +51,15 @@ struct AddURLSheet: View {
             if !pasted.contains(where: \.isWhitespace), pasted.contains("://") || pasted.hasPrefix("magnet:") {
                 url = pasted
             }
+        }
+        .task(id: url) {
+            let text = url.trimmingCharacters(in: .whitespaces)
+            var made: RangePreview?
+            if text.contains("["), !text.contains(where: \.isWhitespace) {
+                made = try? await Core.invoke("expand_pattern", ["pattern": text], returning: RangePreview.self)
+            }
+            // An answer for text that has changed since is dropped.
+            if !Task.isCancelled { range = made.flatMap { $0.count > 1 ? $0 : nil } }
         }
     }
 
@@ -77,6 +102,10 @@ struct CaptureSheet: View {
     @State private var user = ""
     @State private var password = ""
     @State private var conflict = "rename"
+    @State private var note = ""
+    /// Make this folder the category's.
+    @State private var remember = false
+    @State private var ownFolder = false
 
     init(info: CaptureInfo) {
         self.info = info
@@ -85,6 +114,18 @@ struct CaptureSheet: View {
     private var free: Int64? { freeSpace(in: folder) }
     private var lowSpace: Bool {
         if let size = info.size, let free { size > free } else { false }
+    }
+    /// The folder "Put it in its own folder" makes: the file's name without its extension.
+    private var ownFolderPath: String {
+        let stem = name.replacing(/\.[^.\/\\]{1,12}$/, with: "").replacing(/[. ]+$/, with: "")
+        return (folder as NSString).appendingPathComponent(stem.isEmpty ? name : stem)
+    }
+    /// A ZIP over HTTP(S) from a server that sends parts: its list of files can be read first.
+    private var isZip: Bool {
+        let mime = info.mime?.split(separator: ";").first?.trimmingCharacters(in: .whitespaces).lowercased() ?? ""
+        return info.kind == "http" && info.resumable == true
+            && (info.fileName.lowercased().hasSuffix(".zip")
+                || ["application/zip", "application/x-zip-compressed", "application/x-zip"].contains(mime))
     }
 
     var body: some View {
@@ -104,6 +145,9 @@ struct CaptureSheet: View {
                         Text("\(bytes(free)) free").foregroundStyle(lowSpace ? .red : .secondary)
                     }
                 }
+                if isZip {
+                    ZipContents(captureId: info.id, folder: folder)
+                }
                 LabeledContent("Save to") {
                     Text((folder as NSString).abbreviatingWithTildeInPath).lineLimit(1).truncationMode(.head)
                     Button("Choose…") {
@@ -111,10 +155,20 @@ struct CaptureSheet: View {
                         folder = chosen
                         folderChosen = true
                     }
+                    RecentFolders(folder: Binding(get: { folder }, set: {
+                        folder = $0
+                        folderChosen = true
+                    }))
                 }
                 Picker("Category", selection: $category) {
                     ForEach(store.categories) { Text($0.name).tag($0.id) }
                 }
+                Toggle("Remember this folder for \(store.categories.first { $0.id == category }?.name ?? "this category")", isOn: $remember)
+                    .disabled(ownFolder)
+                Toggle("Put it in its own folder", isOn: $ownFolder)
+                    .help((ownFolderPath as NSString).appendingPathComponent(name))
+                TextField("Description", text: $note, prompt: Text("Optional note shown in the list"), axis: .vertical)
+                    .lineLimit(1...4)
                 if info.needsAuth {
                     Section("Sign In") {
                         // The core's own words: the server wants them, or refused the ones given.
@@ -182,12 +236,14 @@ struct CaptureSheet: View {
             name = info.fileName
             folder = info.saveDir
             category = info.category
+            note = info.description
         }
         // The server's answer may bring a better name and with it another category and its
         // folder: they replace what the user has not changed.
         .onChange(of: info.fileName) { old, new in if name == old { name = new } }
         .onChange(of: info.saveDir) { old, new in if folder == old { folder = new } }
         .onChange(of: info.category) { old, new in if category == old { category = new } }
+        .onChange(of: info.description) { if note.isEmpty { note = info.description } }
         .onChange(of: category) {
             if !folderChosen, category != info.category { folder = store.folder(for: category) }
         }
@@ -198,7 +254,10 @@ struct CaptureSheet: View {
     }
 
     private func confirm(_ mode: [String: Any]) {
-        var decision: [String: Any] = ["id": info.id, "fileName": name, "saveDir": folder, "category": category, "mode": mode]
+        var decision: [String: Any] = [
+            "id": info.id, "fileName": name, "saveDir": ownFolder ? ownFolderPath : folder, "category": category,
+            "description": note, "rememberDir": remember && !ownFolder, "mode": mode,
+        ]
         if !user.isEmpty { decision["username"] = user }
         if !password.isEmpty { decision["password"] = password }
         if info.exists { decision["conflict"] = conflict }
@@ -225,4 +284,25 @@ func freeSpace(in folder: String) -> Int64? {
     panel.canCreateDirectories = true
     panel.directoryURL = URL(fileURLWithPath: folder)
     return panel.runModal() == .OK ? panel.url?.path : nil
+}
+
+/// The folders downloads went to lately, as a menu beside a Choose… button.
+struct RecentFolders: View {
+    @Binding var folder: String
+
+    var body: some View {
+        let recent = Store.shared.settings["downloads"]["recentDirs"].strings
+        if !recent.isEmpty {
+            Menu {
+                Section("Recent folders") {
+                    ForEach(recent, id: \.self) { dir in
+                        Toggle((dir as NSString).abbreviatingWithTildeInPath, isOn: Binding(get: { folder == dir }, set: { _ in folder = dir }))
+                    }
+                }
+            } label: {
+                Label("Recent folders", systemImage: "clock.arrow.circlepath").labelStyle(.iconOnly)
+            }
+            .fixedSize().help("Recent folders")
+        }
+    }
 }

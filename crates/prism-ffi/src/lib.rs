@@ -152,6 +152,21 @@ fn invoke(app: &App, cmd: &str, a: &Value) -> Result<Value, String> {
             ok(core.confirm_capture(decision).map_err(err)?)
         }
         "cancel_capture" => ok(core.cancel_capture(&arg::<String>(a, "id")?)),
+        // "What's inside" a ZIP in the Download File sheet. Errors are codes (`zip:noRanges`, …).
+        "zip_contents" => ok(app
+            .rt
+            .block_on(core.zip_contents(&arg::<String>(a, "id")?))
+            .map_err(|e| e.to_string())?),
+        // Downloads one file of that ZIP into `dir`; answers where it was saved.
+        "extract_zip_file" => ok(app
+            .rt
+            .block_on(core.extract_zip_file(
+                &arg::<String>(a, "id")?,
+                arg(a, "index")?,
+                &arg::<std::path::PathBuf>(a, "dir")?,
+            ))
+            .map_err(|e| e.to_string())?),
+        "cancel_zip_file" => ok(core.cancel_zip_file(&arg::<String>(a, "id")?, arg(a, "index")?)),
         // Asks the server again, with the name and password typed in the sheet.
         "reprobe_capture" => ok(core.reprobe_capture(
             &arg::<String>(a, "id")?,
@@ -177,6 +192,12 @@ fn invoke(app: &App, cmd: &str, a: &Value) -> Result<Value, String> {
                 return Err("No addresses found".into());
             }
             ok(core.open_batch("Links from text".into(), None, entries))
+        }
+        // What a range makes, for the New Download sheet to show before the list is asked for.
+        "expand_pattern" => {
+            let urls = prism_engine::util::expand_batch_pattern(&arg::<String>(a, "pattern")?)
+                .map_err(|e| e.to_string())?;
+            ok(json!({"count": urls.len(), "first": urls.first(), "last": urls.last()}))
         }
         "confirm_batch" => {
             let decision: BatchDecision = arg(a, "decision")?;
@@ -416,6 +437,14 @@ mod tests {
                 "urls": ["https://example.invalid/f1.zip", "https://example.invalid/f3.zip"]}}),
         );
         assert_eq!(added, json!({"ok": 2}));
+        let range = call("expand_pattern", json!({"pattern": "https://example.invalid/f[08-10].zip"}));
+        assert_eq!(
+            range,
+            json!({"ok": {"count": 3, "first": "https://example.invalid/f08.zip",
+                "last": "https://example.invalid/f10.zip"}})
+        );
+        assert_eq!(call("zip_contents", json!({"id": "none"}))["err"], "zip:cancelled");
+        assert_eq!(call("cancel_zip_file", json!({"id": "none", "index": 0})), json!({"ok": null}));
         let text = call("batch_from_text", json!({"text": "see https://example.invalid/a.pdf and b"}));
         assert_eq!(text["ok"]["entries"].as_array().map(Vec::len), Some(1), "{text}");
         assert_eq!(call("cancel_batch", json!({"id": text["ok"]["id"]})), json!({"ok": null}));
