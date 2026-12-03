@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import UserNotifications
 
 @main
@@ -15,6 +16,14 @@ struct FacetApp: App {
             CommandGroup(replacing: .newItem) {
                 Button("New Download…") { store.showAddURL = true }
                     .keyboardShortcut("n")
+                Button("Open Torrent File…") {
+                    let panel = NSOpenPanel()
+                    panel.allowedContentTypes = [UTType(filenameExtension: "torrent") ?? .data]
+                    guard panel.runModal() == .OK, let path = panel.url?.path else { return }
+                    store.showMain()
+                    store.torrents.append(TorrentRequest(source: path))
+                }
+                .keyboardShortcut("o")
                 Button("New Queue…") {
                     store.showMain()
                     store.editingQueue = Queue()

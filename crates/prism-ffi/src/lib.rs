@@ -4,8 +4,8 @@
 //! arguments and a JSON answer, and every [`CoreEvent`] reaches the app as JSON. Commands are
 //! added here as the Swift UI grows to need them (`app/src-tauri/src/commands.rs` is the list).
 
-use prism_core::events::{CaptureSource, CoreEvent, SniffedStream};
-use prism_core::manager::{CaptureDecision, Core, CoreOptions, NewItem, StartMode, VideoDecision};
+use prism_core::events::{CaptureSource, CoreEvent};
+use prism_core::manager::{CaptureDecision, Core, CoreOptions, NewItem, VideoDecision};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::ffi::{CStr, CString, c_char};
@@ -75,7 +75,12 @@ pub unsafe extern "C" fn prism_invoke(cmd: *const c_char, args: *const c_char) -
     let result = match (APP.get(), serde_json::from_str::<Value>(&args)) {
         (None, _) => Err("Prism is not running".to_string()),
         (_, Err(e)) => Err(e.to_string()),
-        (Some(app), Ok(args)) => invoke(app, &cmd, &args),
+        // A panic in the core (a torrent file librqbit can't take) fails the command, as in the
+        // Tauri shell, instead of unwinding into Swift, which aborts the app.
+        (Some(app), Ok(args)) => {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| invoke(app, &cmd, &args)))
+                .unwrap_or_else(|_| Err(format!("{cmd} failed unexpectedly")))
+        }
     };
     c_string(
         match result {
@@ -160,12 +165,22 @@ fn invoke(app: &App, cmd: &str, a: &Value) -> Result<Value, String> {
             &arg::<String>(a, "fileName")?,
             arg(a, "audio")?,
         )),
-        "add_stream" => {
-            let stream: SniffedStream = arg(a, "stream")?;
-            ok(core
-                .add_stream(stream, arg(a, "pageUrl")?, arg(a, "title")?, StartMode::Now)
-                .map_err(err)?)
-        }
+        // A torrent's name and files; a magnet link waits for its metadata from peers.
+        "inspect_torrent" => ok(app
+            .rt
+            .block_on(core.inspect_torrent(arg(a, "source")?))
+            .map_err(err)?),
+        "add_torrent" => ok(core
+            .add_torrent(
+                arg(a, "source")?,
+                arg(a, "name")?,
+                arg(a, "size")?,
+                arg(a, "onlyFiles")?,
+                arg(a, "saveDir")?,
+                arg(a, "category")?,
+                arg(a, "mode")?,
+            )
+            .map_err(err)?),
         "start_items" => ok(core.start_items(&arg::<Vec<String>>(a, "ids")?)),
         "pause_items" => ok(core.pause_items(&arg::<Vec<String>>(a, "ids")?)),
         "pause_all" => ok(core.pause_all()),
@@ -285,6 +300,24 @@ mod tests {
         );
         assert_eq!(added, json!({"ok": 1}));
         assert_eq!(call("cancel_video", json!({"id": "none"})), json!({"ok": null}));
+
+        // A magnet link typed in opens "Add torrent"; added for later, nothing connects.
+        let magnet = "magnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10";
+        assert_eq!(call("add_url", json!({"url": magnet}))["ok"]["kind"], "torrent");
+        let torrent = call(
+            "add_torrent",
+            json!({"source": {"type": "url", "value": magnet}, "name": "Sintel", "size": 5,
+                "onlyFiles": [0, 2], "saveDir": dir.path(), "category": "video",
+                "mode": {"type": "later"}}),
+        );
+        assert_eq!(torrent["ok"]["kind"], "torrent", "{torrent}");
+        assert_eq!(torrent["ok"]["category"], "video");
+        let file = call(
+            "add_torrent",
+            json!({"source": {"type": "file", "value": "ZDFlZQ=="}, "name": "File", "size": null,
+                "onlyFiles": null, "saveDir": null, "category": null, "mode": {"type": "later"}}),
+        );
+        assert_eq!(file["ok"]["category"], "other", "{file}");
 
         let left = call("delete_queue", json!({"id": id}));
         assert!(left["ok"].as_array().unwrap().iter().all(|q| q["name"] != "Night"), "{left}");

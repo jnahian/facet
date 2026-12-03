@@ -95,13 +95,15 @@ struct MainView: View {
         .searchable(text: $search)
         .toolbar { toolbar }
         .sheet(isPresented: Binding(
-            get: { store.showAddURL || !store.captures.isEmpty || !store.videos.isEmpty },
+            get: { store.showAddURL || !store.captures.isEmpty || !store.videos.isEmpty || !store.torrents.isEmpty },
             set: { if !$0 { store.showAddURL = false } }
         )) {
             if let capture = store.captures.first {
                 CaptureSheet(info: capture).id(capture.id)
             } else if let video = store.videos.first {
                 VideoSheet(capture: video).id(video.id)
+            } else if let torrent = store.torrents.first {
+                TorrentSheet(request: torrent).id(torrent.id)
             } else {
                 AddURLSheet()
             }

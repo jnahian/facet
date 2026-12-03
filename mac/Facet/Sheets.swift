@@ -40,8 +40,8 @@ struct AddURLSheet: View {
         Task {
             do {
                 let info = try await Core.invoke("add_url", ["url": url], returning: CaptureInfo.self)
-                // A video page gets the Download Video sheet, which the core has asked for.
-                if info.kind != "video" { store.addCapture(info) }
+                // A video page and a torrent get sheets of their own, which the core asks for.
+                if info.kind != "video", info.kind != "torrent" { store.addCapture(info) }
                 store.showAddURL = false
             } catch {
                 self.error = error.localizedDescription

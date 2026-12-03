@@ -127,7 +127,11 @@ struct VideoSheet: View {
         guard part, total > 1, let range, range.start > 0 || range.end < total else { return nil }
         return range
     }
-    private var subtitleLangs: [String] { probe["subtitles"].keys }
+    /// Languages of the video's subtitles, the written ones before the automatic captions.
+    private var subtitleLangs: [String] {
+        var seen = Set<String>()
+        return probe["subtitles"].array.compactMap { $0["lang"].string }.filter { seen.insert($0).inserted }
+    }
     private var wantedLangs: [String] {
         langs.split { $0.isWhitespace || $0 == "," }.map(String.init)
     }
@@ -309,7 +313,7 @@ struct VideoSheet: View {
                         if isVideo, !hasWantedSubtitles {
                             Text(subtitleLangs.isEmpty
                                 ? "This video has no subtitles."
-                                : "This video has no subtitles in \(wantedLangs.joined(separator: ", ")), only in \(subtitleLangs.joined(separator: ", ")).")
+                                : "This video has no subtitles in \(wantedLangs.joined(separator: ", ")), only in \(subtitleLangs.prefix(8).joined(separator: ", ")).")
                                 .font(.callout).foregroundStyle(.secondary)
                         }
                     }
@@ -325,20 +329,6 @@ struct VideoSheet: View {
                 }
                 .pickerStyle(.segmented)
                 .disabled(section != nil)
-            }
-        }
-        if !capture.streams.isEmpty {
-            Section("Streams detected on the page") {
-                ForEach(capture.streams, id: \.url) { stream in
-                    LabeledContent {
-                        Text(stream.size.map(bytes) ?? "").foregroundStyle(.secondary)
-                        Button("Download") {
-                            store.invoke("add_stream", ["stream": jsonObject(stream), "pageUrl": capture.pageUrl, "title": title])
-                        }
-                    } label: {
-                        Text("\(stream.kind.uppercased())  \(stream.label ?? stream.url)").lineLimit(1).truncationMode(.middle)
-                    }
-                }
             }
         }
     }

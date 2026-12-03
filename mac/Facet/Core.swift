@@ -123,7 +123,6 @@ enum JSONValue: Decodable, Sendable {
     var string: String? { if case .string(let v) = self { v } else { nil } }
     var strings: [String] { if case .array(let v) = self { v.compactMap(\.string) } else { [] } }
     var array: [JSONValue] { if case .array(let v) = self { v } else { [] } }
-    var keys: [String] { if case .object(let v) = self { v.keys.sorted() } else { [] } }
 
     /// The value as command arguments take it, to send back what the core gave.
     var any: Any {
@@ -203,6 +202,29 @@ struct Progress: Decodable, Sendable {
 struct Category: Decodable, Identifiable, Sendable {
     let id: String
     let name: String
+    let extensions: [String]
+    /// Its own folder; without one, a folder named after it in the downloads folder.
+    let saveDir: String?
+}
+
+/// A torrent's name and files (`prism_torrent::TorrentMeta`).
+struct TorrentMeta: Decodable, Sendable {
+    struct File: Decodable, Sendable {
+        let index: Int
+        let path: String
+        let size: Int64
+    }
+    let infoHash: String
+    let name: String
+    let totalSize: Int64
+    let files: [File]
+}
+
+/// A torrent waiting in the Add Torrent sheet: a magnet link, a link to a .torrent file, or
+/// the path of a .torrent file.
+struct TorrentRequest: Identifiable, Sendable {
+    let id = UUID()
+    let source: String
 }
 
 struct CaptureInfo: Decodable, Identifiable, Sendable {
@@ -222,19 +244,8 @@ struct VideoCapture: Decodable, Identifiable, Sendable {
     let id: String
     let pageUrl: String
     let title: String?
-    /// Streams the browser extension saw on the page.
-    let streams: [SniffedStream]
     /// The quality picked in the browser's menu.
     let preselected: String?
-}
-
-struct SniffedStream: Codable, Sendable {
-    let url: String
-    /// hls, dash or direct.
-    let kind: String
-    let mime: String?
-    let size: Int64?
-    let label: String?
 }
 
 /// A tool (yt-dlp, ffmpeg) being downloaded before its first use.
@@ -259,6 +270,7 @@ enum CoreEvent: Decodable, Sendable {
     case capture(CaptureInfo)
     case video(VideoCapture)
     case toolsProgress(ToolProgress)
+    case torrent(String)
     case queues([Queue])
     case settings(JSONValue)
     case playSound(String)
@@ -281,6 +293,9 @@ enum CoreEvent: Decodable, Sendable {
     }
     private struct Sound: Decodable {
         let kind: String
+    }
+    private struct Torrent: Decodable {
+        let source: String
     }
     private struct Pending: Decodable {
         let action: PostAction
@@ -314,6 +329,7 @@ enum CoreEvent: Decodable, Sendable {
         case "captureRequested", "captureUpdated": self = .capture(try payload())
         case "videoRequested": self = .video(try payload())
         case "toolsProgress": self = .toolsProgress(try payload())
+        case "openTorrent": self = .torrent((try payload() as Torrent).source)
         case "showMain": self = .showMain
         default: self = .other
         }

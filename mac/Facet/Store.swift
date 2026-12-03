@@ -25,6 +25,8 @@ final class Store {
     var captures: [CaptureInfo] = []
     /// Video pages waiting for a quality in the Download Video sheet, oldest first.
     var videos: [VideoCapture] = []
+    /// Torrents waiting in the Add Torrent sheet, oldest first.
+    var torrents: [TorrentRequest] = []
     /// The tool the core is downloading for the video sheet.
     var fetchingTool: ToolProgress?
     var showAddURL = false
@@ -82,6 +84,15 @@ final class Store {
         } else {
             captures.append(info)
         }
+    }
+
+    /// Where a category's files go when no folder was picked.
+    func folder(for category: String) -> String {
+        let downloads = settings["downloads"]
+        let base = downloads["defaultDir"].string ?? ""
+        guard let category = categories.first(where: { $0.id == category }) else { return base }
+        if let own = category.saveDir { return own }
+        return downloads["useCategoryFolders"].bool ?? true ? (base as NSString).appendingPathComponent(category.name) : base
     }
 
     private func upsert(_ list: [DownloadItem]) {
@@ -156,6 +167,9 @@ final class Store {
             showMain()
         case .video(let video):
             videos.append(video)
+            showMain()
+        case .torrent(let source):
+            torrents.append(TorrentRequest(source: source))
             showMain()
         case .toolsProgress(let p):
             fetchingTool = p.total.map { p.downloaded >= $0 } == true ? nil : p
