@@ -5,16 +5,16 @@ One TypeScript source, two Manifest V3 builds:
 | Build | Background | Download capture |
 |---|---|---|
 | `build/chromium/` (Chrome, Edge, Brave, Opera, Vivaldi, Chromium) | service worker | `downloads.onDeterminingFilename` (before the Save-As dialog) |
-| `build/firefox/` (Firefox ≥ 140, gecko id `prism@prismdl.site`) | event page (`background.scripts`) | blocking `webRequest.onHeadersReceived` for `Content-Disposition: attachment`, `downloads.onCreated` + cancel as backstop |
+| `build/firefox/` (Firefox ≥ 140, gecko id `facet@jnahian.github.io`) | event page (`background.scripts`) | blocking `webRequest.onHeadersReceived` for `Content-Disposition: attachment`, `downloads.onCreated` + cancel as backstop |
 
-**Stable Chromium extension ID: `mmcdeiglkbfbicdjboocmhehodogilfl`** (from the public key in
+**Stable Chromium extension ID: `fkkgjmopegbleeamlacdofinfocofaek`** (from the public key in
 `keys/`, see `keys/README.md`). The native host allows this origin by default.
 
 ## Build, test, install
 
 ```
 npm install
-npm run build        # build/chromium, build/firefox, build/prism-chromium.zip, build/prism-firefox.zip
+npm run build        # build/chromium, build/firefox, build/facet-chromium.zip, build/facet-firefox.zip
 npm run build:dev    # unminified + inline source maps
 npm run typecheck    # tsc --noEmit (strict)
 npm test             # vitest: rules, media classification, cookies, correlation, NativeClient
@@ -28,7 +28,7 @@ Install for development:
    The Prism app does this itself on every start / from *Settings › Browser integration › Repair*.
 3. Chromium-family: `chrome://extensions` → Developer mode → *Load unpacked* → `extension/build/chromium`.
    Firefox: `about:debugging#/runtime/this-firefox` → *Load Temporary Add-on* → `extension/build/firefox/manifest.json`
-   (or install `prism-firefox.zip` in Developer Edition/Nightly with signing disabled).
+   (or install `facet-firefox.zip` in Developer Edition/Nightly with signing disabled).
 
 Note: other download-manager extensions (IDM, FDM…) also hook `onDeterminingFilename`; only one
 of them can win, so disable them while using Prism.

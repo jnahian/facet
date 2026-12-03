@@ -183,7 +183,10 @@ impl RegisterOptions {
         RegisterOptions {
             browsers: Vec::new(),
             host_path: host_path.into(),
-            chrome_extension_ids: vec![CHROME_EXTENSION_ID.to_string()],
+            chrome_extension_ids: vec![
+                CHROME_EXTENSION_ID.to_string(),
+                crate::FACET_CHROME_EXTENSION_ID.to_string(),
+            ],
             firefox_extension_ids: crate::firefox_extension_ids(),
             locations: Locations::default(),
         }
@@ -939,11 +942,17 @@ mod tests {
         let o = RegisterOptions::new("x");
         assert_eq!(
             o.chrome_extension_ids,
-            vec![CHROME_EXTENSION_ID.to_string()]
+            vec![
+                CHROME_EXTENSION_ID.to_string(),
+                crate::FACET_CHROME_EXTENSION_ID.to_string()
+            ]
         );
         assert_eq!(
             o.firefox_extension_ids,
-            vec![crate::FIREFOX_EXTENSION_ID.to_string()],
+            vec![
+                crate::FIREFOX_EXTENSION_ID.to_string(),
+                crate::FACET_FIREFOX_EXTENSION_ID.to_string()
+            ],
             "only the Firefox Add-ons ID: the one used before 1.1.6 belongs to someone else there              (GHSA-v59w-jfj8-7pf6)"
         );
         assert!(o.browsers.is_empty());
@@ -1129,7 +1138,7 @@ mod tests {
         for s in [&helium, &zen, &firefox] {
             assert!(s.registered && s.points_to_this_host, "{s:?}");
         }
-        assert_eq!(helium.allowed, vec![chrome_origin(CHROME_EXTENSION_ID)]);
+        assert_eq!(helium.allowed, [CHROME_EXTENSION_ID, crate::FACET_CHROME_EXTENSION_ID].map(chrome_origin));
         assert_eq!(zen.allowed, crate::firefox_extension_ids());
         assert_eq!(
             zen.location, firefox.location,
@@ -1175,7 +1184,7 @@ mod tests {
         opts.locations = loc.clone();
         let st = register(&opts).unwrap();
         assert!(st[0].registered && st[0].points_to_this_host, "{:?}", st[0]);
-        assert_eq!(st[0].allowed, vec![chrome_origin(CHROME_EXTENSION_ID)]);
+        assert_eq!(st[0].allowed, [CHROME_EXTENSION_ID, crate::FACET_CHROME_EXTENSION_ID].map(chrome_origin));
         let place = if cfg!(windows) {
             "Thorium\\NativeMessagingHosts"
         } else if cfg!(target_os = "macos") {

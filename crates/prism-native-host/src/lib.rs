@@ -46,13 +46,21 @@ pub const CHROME_EXTENSION_ID: &str = "mmcdeiglkbfbicdjboocmhehodogilfl";
 /// belongs to someone else on Firefox Add-ons, who could sign an extension with it.
 pub const FIREFOX_EXTENSION_ID: &str = "prism@prismdl.site";
 
+/// Facet's own build of the extension (`extension/build.mjs`): its Chromium ID, from the key in
+/// `extension/keys`, and its Gecko ID. Prism's extension is served too.
+pub const FACET_CHROME_EXTENSION_ID: &str = "fkkgjmopegbleeamlacdofinfocofaek";
+pub const FACET_FIREFOX_EXTENSION_ID: &str = "facet@jnahian.github.io";
+
 /// Environment variable with more extension IDs the host serves, comma separated (for an
 /// extension built with an ID of its own and registered with `--extension-id-*`).
 pub const EXTRA_CALLERS_ENV: &str = "PRISM_EXTENSION_IDS";
 
 /// Every Firefox extension ID the host manifest allows.
 pub fn firefox_extension_ids() -> Vec<String> {
-    vec![FIREFOX_EXTENSION_ID.to_string()]
+    vec![
+        FIREFOX_EXTENSION_ID.to_string(),
+        FACET_FIREFOX_EXTENSION_ID.to_string(),
+    ]
 }
 
 /// Whether the host serves `caller`, the extension the browser started it for: Chromium passes
@@ -73,6 +81,8 @@ pub fn caller_allowed(caller: Option<&str>, extra: &[String]) -> bool {
     caller.starts_with("moz-extension://")
         || id == CHROME_EXTENSION_ID
         || id == FIREFOX_EXTENSION_ID
+        || id == FACET_CHROME_EXTENSION_ID
+        || id == FACET_FIREFOX_EXTENSION_ID
         || extra.iter().any(|e| e.trim() == id && !e.trim().is_empty())
 }
 
@@ -105,6 +115,11 @@ mod tests {
             none
         ));
         assert!(caller_allowed(Some("prism@prismdl.site"), none));
+        assert!(caller_allowed(
+            Some("chrome-extension://fkkgjmopegbleeamlacdofinfocofaek/"),
+            none
+        ));
+        assert!(caller_allowed(Some("facet@jnahian.github.io"), none));
         // GHSA-v59w-jfj8-7pf6: the old Firefox ID belongs to someone else on Firefox Add-ons.
         assert!(!caller_allowed(Some("prism@prism.dev"), none));
         assert!(!caller_allowed(
@@ -121,7 +136,10 @@ mod tests {
         assert!(!caller_allowed(Some("other@example.org"), &extra));
         assert_eq!(
             firefox_extension_ids(),
-            vec![FIREFOX_EXTENSION_ID.to_string()]
+            vec![
+                FIREFOX_EXTENSION_ID.to_string(),
+                FACET_FIREFOX_EXTENSION_ID.to_string()
+            ]
         );
     }
 }

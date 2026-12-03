@@ -105,7 +105,7 @@ function render(): void {
   app.innerHTML = `
     <header class="top">
       <span class="tile">${prismMark(24)}</span>
-      <div class="brand"><b>Prism</b><span class="muted">${t('downloadManager')}</span></div>
+      <div class="brand"><b>Facet</b><span class="muted">${t('downloadManager')}</span></div>
       ${chip(connection)}
     </header>
     ${alertCard(connection)}

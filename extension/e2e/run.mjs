@@ -20,7 +20,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const shots = join(here, 'artifacts');
 const extDir = resolve(here, '..', 'build', 'chromium');
 const repo = resolve(here, '..', '..');
-const EXPECTED_ID = 'mmcdeiglkbfbicdjboocmhehodogilfl';
+const EXPECTED_ID = 'fkkgjmopegbleeamlacdofinfocofaek';
 const hostExe =
   process.env.PRISM_HOST_EXE ??
   [join(repo, 'target', 'release', 'prism-native-host.exe'), join(repo, 'target', 'release', 'prism-native-host'), join(repo, 'target', 'debug', 'prism-native-host.exe'), join(repo, 'target', 'debug', 'prism-native-host')].find(existsSync);

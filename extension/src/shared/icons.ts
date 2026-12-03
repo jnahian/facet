@@ -2,19 +2,15 @@
 
 let gradSeq = 0;
 
-/** The Prism mark: a glass prism splitting a white ray into a spectrum. */
+/** Facet's mark: a cut gem over a tray line (the name is Prism's, so that its changes merge). */
 export function prismMark(size = 18): string {
   const g = `prism-g${++gradSeq}`;
   return `<svg class="prism-mark" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-<defs><linearGradient id="${g}" x1="5" y1="4" x2="19" y2="19" gradientUnits="userSpaceOnUse">
-<stop offset="0" stop-color="#bff3ff"/><stop offset=".55" stop-color="#9fb4ff"/><stop offset="1" stop-color="#c39bff"/></linearGradient></defs>
-<path d="M1.2 13.6 7.6 12.1" stroke="#fff" stroke-width="1.7" stroke-linecap="round"/>
-<path d="m15.2 10.9 7.4-3.3" stroke="#ff6b8b" stroke-width="1.5" stroke-linecap="round"/>
-<path d="m15.6 11.9 7.3-.9" stroke="#ffc65c" stroke-width="1.5" stroke-linecap="round"/>
-<path d="m16 12.9 6.9 1.6" stroke="#4fe0a3" stroke-width="1.5" stroke-linecap="round"/>
-<path d="m16.4 13.9 6.1 4" stroke="#5fa8ff" stroke-width="1.5" stroke-linecap="round"/>
-<path d="M11.6 3.2 19.4 18.6H3.8Z" fill="url(#${g})" fill-opacity=".28" stroke="url(#${g})" stroke-width="1.7" stroke-linejoin="round"/>
-<path d="M11.6 6.4 9 11.6" stroke="#fff" stroke-opacity=".55" stroke-width="1" stroke-linecap="round"/>
+<defs><linearGradient id="${g}" x1="1" y1="0" x2="23" y2="0" gradientUnits="userSpaceOnUse">
+<stop offset="0" stop-color="#33dbff"/><stop offset=".25" stop-color="#4285ff"/><stop offset=".5" stop-color="#9466ff"/><stop offset=".75" stop-color="#ff6bbd"/><stop offset="1" stop-color="#ffa85c"/></linearGradient></defs>
+<path d="M5.9 1.5h12.2L23 6.2 12 18.6 1 6.2Z" fill="url(#${g})" stroke="url(#${g})" stroke-linejoin="round"/>
+<path d="M1 6.2h22M6.5 6.2 12 18.6l5.5-12.4M5.9 1.5l.6 4.7 3.4-4.7L12 6.2l2.1-4.7 3.4 4.7.6-4.7" stroke="#fff" stroke-opacity=".6" stroke-width=".7" stroke-linejoin="round"/>
+<rect x="5" y="21" width="14" height="1.8" rx=".9" fill="url(#${g})"/>
 </svg>`;
 }
 
