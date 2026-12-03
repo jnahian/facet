@@ -30,6 +30,8 @@ final class Store {
     /// Torrents waiting in the Add Torrent sheet, oldest first.
     var torrents: [TorrentRequest] = []
     var batches: [BatchInfo] = []
+    /// Hugging Face models waiting in the Download a Model sheet, oldest first.
+    var models: [ModelRequest] = []
     /// The tool the core is downloading for the video sheet.
     var fetchingTool: ToolProgress?
     var showAddURL = false
@@ -176,6 +178,9 @@ final class Store {
             showMain()
         case .torrent(let source):
             torrents.append(TorrentRequest(source: source))
+            showMain()
+        case .model(let source):
+            models.append(ModelRequest(source: source))
             showMain()
         case .toolsProgress(let p):
             fetchingTool = p.total.map { p.downloaded >= $0 } == true ? nil : p

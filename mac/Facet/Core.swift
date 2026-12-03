@@ -345,6 +345,8 @@ enum CoreEvent: Decodable, Sendable {
     case batch(BatchInfo)
     case toolsProgress(ToolProgress)
     case torrent(String)
+    /// A Hugging Face model's name or link ("": search), for the Download a Model sheet.
+    case model(String)
     case queues([Queue])
     case settings(JSONValue)
     case playSound(String)
@@ -405,6 +407,7 @@ enum CoreEvent: Decodable, Sendable {
         case "batchRequested": self = .batch(try payload())
         case "toolsProgress": self = .toolsProgress(try payload())
         case "openTorrent": self = .torrent((try payload() as Torrent).source)
+        case "openModel": self = .model((try payload() as Torrent).source)
         case "showMain": self = .showMain
         default: self = .other
         }
