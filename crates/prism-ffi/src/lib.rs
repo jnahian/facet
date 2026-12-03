@@ -282,6 +282,25 @@ fn invoke(app: &App, cmd: &str, a: &Value) -> Result<Value, String> {
         "add_copied_links" => ok(core
             .add_copied_links(&arg::<Vec<String>>(a, "urls")?)
             .map_err(err)?),
+        // The site grabber: a crawl tells of itself in `grabber` events, and is saved as a project.
+        "grabber_projects" => ok(core.grabber_projects()),
+        "start_grabber" => ok(core
+            .start_grabber(arg(a, "projectId")?, arg(a, "name")?, arg(a, "config")?)
+            .map_err(err)?),
+        "stop_grabber" => ok(core.stop_grabber(&arg::<String>(a, "projectId")?)),
+        "delete_grabber_project" => ok(core
+            .delete_grabber_project(&arg::<String>(a, "projectId")?)
+            .map_err(err)?),
+        "download_grabbed" => ok(core
+            .download_grabbed(
+                &arg::<String>(a, "projectId")?,
+                &arg::<Vec<String>>(a, "urls")?,
+                arg(a, "saveDir")?,
+                arg(a, "keepStructure")?,
+                arg::<Option<_>>(a, "mode")?.unwrap_or_default(),
+            )
+            .map_err(err)?
+            .len()),
         "remove_completed" => ok(app.rt.block_on(core.remove_completed()).map_err(err)?),
         "statistics" => ok(core.statistics().map_err(err)?),
         "clear_statistics" => ok(core.clear_statistics().map_err(err)?),
@@ -345,6 +364,8 @@ mod tests {
             ("start_queue", json!({"id": id})),
             ("stop_queue", json!({"id": id})),
             ("cancel_post_action", json!({})),
+            ("stop_grabber", json!({"projectId": "none"})),
+            ("delete_grabber_project", json!({"projectId": "none"})),
         ] {
             assert_eq!(call(cmd, args.clone()), json!({"ok": null}), "{cmd} {args}");
         }
@@ -440,6 +461,12 @@ mod tests {
         assert!(plan["ok"][0]["verdict"].is_string(), "{plan}");
         assert_eq!(call("media_cancel", json!({"id": "none"})), json!({"ok": null}));
         assert_eq!(call("media_clear", json!({})), json!({"ok": []}));
+        assert_eq!(call("grabber_projects", json!({})), json!({"ok": []}));
+        let grabbed = call(
+            "download_grabbed",
+            json!({"projectId": "none", "urls": [], "saveDir": null, "keepStructure": false}),
+        );
+        assert!(grabbed["err"].is_string(), "{grabbed}");
 
         let left = call("delete_queue", json!({"id": id}));
         assert!(left["ok"].as_array().unwrap().iter().all(|q| q["name"] != "Night"), "{left}");

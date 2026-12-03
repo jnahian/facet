@@ -195,6 +195,8 @@ struct DownloadItem: Decodable, Identifiable, Sendable {
     let position: Int64
     let addedAt: Int64
     let trashed: Bool
+    /// The site grabber project it was added from.
+    let grabberProject: String?
 
     var fileURL: URL { URL(fileURLWithPath: saveDir).appendingPathComponent(fileName) }
 }
@@ -333,6 +335,7 @@ struct Bootstrap: Decodable, Sendable {
     let categories: [Category]
     let queues: [Queue]
     let settings: JSONValue
+    let grabberProjects: [GrabberProject]
 }
 
 enum CoreEvent: Decodable, Sendable {
@@ -349,6 +352,8 @@ enum CoreEvent: Decodable, Sendable {
     /// A Hugging Face model's name or link ("": search), for the Download a Model sheet.
     case model(String)
     case clipboard([String])
+    /// What a crawl of the site grabber did, by its project.
+    case grabber(String, GrabberEvent)
     case queues([Queue])
     case settings(JSONValue)
     case playSound(String)
@@ -374,6 +379,10 @@ enum CoreEvent: Decodable, Sendable {
     }
     private struct Torrent: Decodable {
         let source: String
+    }
+    private struct Grab: Decodable {
+        let project_id: String
+        let event: GrabberEvent
     }
     private struct Pending: Decodable {
         let action: PostAction
@@ -412,6 +421,9 @@ enum CoreEvent: Decodable, Sendable {
         case "openTorrent": self = .torrent((try payload() as Torrent).source)
         case "openModel": self = .model((try payload() as Torrent).source)
         case "clipboardUrls": self = .clipboard(try payload())
+        case "grabber":
+            let grab: Grab = try payload()
+            self = .grabber(grab.project_id, grab.event)
         case "showMain": self = .showMain
         default: self = .other
         }

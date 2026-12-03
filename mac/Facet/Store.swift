@@ -6,6 +6,7 @@ enum Filter: Hashable {
     case all, unfinished, finished, trash
     case category(String)
     case queue(String)
+    case grabber(String)
 }
 
 @MainActor @Observable
@@ -32,6 +33,10 @@ final class Store {
     var batches: [BatchInfo] = []
     /// Hugging Face models waiting in the Download a Model sheet, oldest first.
     var models: [ModelRequest] = []
+    /// The site grabber's saved projects, its crawls going on by project, and its open sheet.
+    var grabberProjects: [GrabberProject] = []
+    var crawls: [String: Crawl] = [:]
+    var grabber: GrabberRequest?
     /// The tool the core is downloading for the video sheet.
     var fetchingTool: ToolProgress?
     var showAddURL = false
@@ -64,6 +69,7 @@ final class Store {
             self.categories = boot.categories
             self.queues = boot.queues
             self.settings = boot.settings
+            self.grabberProjects = boot.grabberProjects
             self.upsert(boot.items)
         }
         #if !DEBUG
@@ -183,6 +189,7 @@ final class Store {
             models.append(ModelRequest(source: source))
             showMain()
         case .clipboard(let urls): copied(urls)
+        case .grabber(let project, let event): applyGrabber(project, event)
         case .toolsProgress(let p):
             fetchingTool = p.total.map { p.downloaded >= $0 } == true ? nil : p
         case .mediaJob(let job): Tools.shared.update(job)

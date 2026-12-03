@@ -33,6 +33,10 @@ struct FacetApp: App {
                     store.editingQueue = Queue()
                 }
                 ToolsCommands()
+                Button("Site Grabber…") {
+                    store.showMain()
+                    store.grabber = GrabberRequest()
+                }
             }
         }
         WindowGroup("Download Details", id: "details", for: String.self) { $id in
