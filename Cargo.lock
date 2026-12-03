@@ -4841,6 +4841,7 @@ version = "1.3.0"
 dependencies = [
  "anyhow",
  "prism-core",
+ "prism-engine",
  "prism-native-host",
  "serde",
  "serde_json",

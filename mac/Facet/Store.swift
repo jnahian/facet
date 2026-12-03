@@ -32,6 +32,8 @@ final class Store {
     var batches: [BatchInfo] = []
     /// The tool the core is downloading for the video sheet.
     var fetchingTool: ToolProgress?
+    /// Bytes written of each ZIP file being downloaded on its own, by "capture id/file number".
+    var zipDone: [String: Int64] = [:]
     var showAddURL = false
     var error: String?
     /// Opens the main window and brings Facet forward (set by the menu bar icon).
@@ -179,6 +181,7 @@ final class Store {
             showMain()
         case .toolsProgress(let p):
             fetchingTool = p.total.map { p.downloaded >= $0 } == true ? nil : p
+        case .zipProgress(let p): zipDone["\(p.captureId)/\(p.index)"] = p.done
         case .settings(let settings): self.settings = settings
         case .queues(let list): queues = list
         case .playSound(let kind): play(kind)

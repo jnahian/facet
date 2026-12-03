@@ -72,6 +72,7 @@ struct BatchSheet: View {
                 Text(folder.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? "Each category's folder")
                     .foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
                 Button("Choose…") { folder = chooseFolder(from: folder ?? store.folder(for: "")) ?? folder }
+                RecentFolders(folder: Binding(get: { folder ?? "" }, set: { folder = $0 }))
                 if folder != nil {
                     Button("Reset") { folder = nil }
                 }
