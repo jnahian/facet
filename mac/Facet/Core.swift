@@ -278,9 +278,18 @@ struct CaptureInfo: Decodable, Identifiable, Sendable {
     let url: String
     let fileName: String
     let size: Int64?
+    /// Nil until the server has answered.
+    let resumable: Bool?
+    let category: String
     let saveDir: String
     let probing: Bool
     let probeError: String?
+    /// A file of this name is already in the folder.
+    let exists: Bool
+    /// The server wants a user name and a password.
+    let needsAuth: Bool
+    /// The item in the list that already has this address.
+    let already: String?
 }
 
 /// A video page waiting for its quality to be chosen.

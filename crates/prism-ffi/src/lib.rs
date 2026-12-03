@@ -150,6 +150,12 @@ fn invoke(app: &App, cmd: &str, a: &Value) -> Result<Value, String> {
             ok(core.confirm_capture(decision).map_err(err)?)
         }
         "cancel_capture" => ok(core.cancel_capture(&arg::<String>(a, "id")?)),
+        // Asks the server again, with the name and password typed in the sheet.
+        "reprobe_capture" => ok(core.reprobe_capture(
+            &arg::<String>(a, "id")?,
+            arg(a, "username")?,
+            arg(a, "password")?,
+        )),
         // Formats of a video page; yt-dlp is downloaded first if there is none (`toolsProgress`).
         "probe_video" => ok(app
             .rt
@@ -304,6 +310,10 @@ mod tests {
         );
         assert_eq!(added, json!({"ok": 1}));
         assert_eq!(call("cancel_video", json!({"id": "none"})), json!({"ok": null}));
+        assert_eq!(
+            call("reprobe_capture", json!({"id": "none", "username": "u", "password": "p"})),
+            json!({"ok": null})
+        );
 
         // The details window: what it polls, and its speed limit.
         let item = call("bootstrap", json!({}))["ok"]["items"][0]["id"].clone();

@@ -55,11 +55,23 @@ struct AddURLSheet: View {
 struct CaptureSheet: View {
     let info: CaptureInfo
     private var store = Store.shared
+    @Environment(\.openWindow) private var openWindow
     @State private var name = ""
     @State private var folder = ""
+    @State private var category = ""
+    /// The folder was chosen by hand: a new category no longer moves it.
+    @State private var folderChosen = false
+    @State private var user = ""
+    @State private var password = ""
+    @State private var conflict = "rename"
 
     init(info: CaptureInfo) {
         self.info = info
+    }
+
+    private var free: Int64? { freeSpace(in: folder) }
+    private var lowSpace: Bool {
+        if let size = info.size, let free { size > free } else { false }
     }
 
     var body: some View {
@@ -75,13 +87,53 @@ struct CaptureSheet: View {
                     } else {
                         Text(info.size.map(bytes) ?? "Unknown")
                     }
+                    if let free {
+                        Text("\(bytes(free)) free").foregroundStyle(lowSpace ? .red : .secondary)
+                    }
                 }
                 LabeledContent("Save to") {
                     Text((folder as NSString).abbreviatingWithTildeInPath).lineLimit(1).truncationMode(.head)
-                    Button("Choose…") { folder = chooseFolder(from: folder) ?? folder }
+                    Button("Choose…") {
+                        guard let chosen = chooseFolder(from: folder) else { return }
+                        folder = chosen
+                        folderChosen = true
+                    }
                 }
-                if let problem = info.probeError {
+                Picker("Category", selection: $category) {
+                    ForEach(store.categories) { Text($0.name).tag($0.id) }
+                }
+                if info.needsAuth {
+                    Section("Sign In") {
+                        // The core's own words: the server wants them, or refused the ones given.
+                        if let problem = info.probeError {
+                            Text(problem).foregroundStyle(.red)
+                        }
+                        TextField("User name", text: $user)
+                        SecureField("Password", text: $password).onSubmit(retry)
+                        Button("Try Again", action: retry).disabled(info.probing)
+                    }
+                }
+                if let already = info.already.flatMap({ store.items[$0] }) {
+                    LabeledContent {
+                        Button("Details") { openWindow(id: "details", value: already.id) }
+                    } label: {
+                        Label("Already in your list: \(already.fileName) (\(already.status.label))", systemImage: "info.circle")
+                    }
+                }
+                if info.exists {
+                    Picker(selection: $conflict) {
+                        Text("Keep Both").tag("rename")
+                        Text("Replace").tag("overwrite")
+                    } label: {
+                        Label("A file with this name already exists.", systemImage: "exclamationmark.triangle")
+                    }
+                    .pickerStyle(.segmented)
+                }
+                if let problem = info.probeError, !info.needsAuth {
                     Text(problem).foregroundStyle(.red)
+                } else if info.resumable == false, !info.probing {
+                    Text("This server can't resume: one connection, and it starts again from zero if interrupted.")
+                        .foregroundStyle(.secondary)
                 }
             }
             .formStyle(.grouped)
@@ -92,9 +144,22 @@ struct CaptureSheet: View {
                 }
                 .keyboardShortcut(.cancelAction)
                 Spacer()
-                Button("Download Later") { confirm(mode: "later") }
-                Button("Download") { confirm(mode: "now") }
+                if lowSpace {
+                    Text("Not enough free space").font(.callout).foregroundStyle(.red)
+                }
+                Menu("Download Later") {
+                    Section("Add to queue") {
+                        ForEach(store.queues) { queue in
+                            Button(queue.name) { confirm(["type": "queue", "queueId": queue.id]) }
+                        }
+                    }
+                } primaryAction: {
+                    confirm(["type": "later"])
+                }
+                .fixedSize()
+                Button("Download") { confirm(["type": "now"]) }
                     .keyboardShortcut(.defaultAction)
+                    .disabled(lowSpace)
             }
             .disabled(name.isEmpty)
             .padding([.horizontal, .bottom], 20)
@@ -103,21 +168,40 @@ struct CaptureSheet: View {
         .onAppear {
             name = info.fileName
             folder = info.saveDir
+            category = info.category
         }
-        // The server's answer may bring a better name and with it another category's folder:
-        // they replace what the user has not changed.
+        // The server's answer may bring a better name and with it another category and its
+        // folder: they replace what the user has not changed.
         .onChange(of: info.fileName) { old, new in if name == old { name = new } }
         .onChange(of: info.saveDir) { old, new in if folder == old { folder = new } }
+        .onChange(of: info.category) { old, new in if category == old { category = new } }
+        .onChange(of: category) {
+            if !folderChosen, category != info.category { folder = store.folder(for: category) }
+        }
     }
 
+    private func retry() {
+        store.invoke("reprobe_capture", ["id": info.id, "username": user, "password": password])
+    }
 
-    private func confirm(mode: String) {
-        let decision: [String: Any] = ["id": info.id, "fileName": name, "saveDir": folder, "mode": ["type": mode]]
+    private func confirm(_ mode: [String: Any]) {
+        var decision: [String: Any] = ["id": info.id, "fileName": name, "saveDir": folder, "category": category, "mode": mode]
+        if !user.isEmpty { decision["username"] = user }
+        if !password.isEmpty { decision["password"] = password }
+        if info.exists { decision["conflict"] = conflict }
         store.run {
             try await Core.invoke("confirm_capture", ["decision": decision])
             store.captures.removeAll { $0.id == info.id }
         }
     }
+}
+
+/// Free bytes on the folder's disk (the folder may not exist yet).
+func freeSpace(in folder: String) -> Int64? {
+    var url = URL(fileURLWithPath: folder)
+    while url.path != "/", !FileManager.default.fileExists(atPath: url.path) { url.deleteLastPathComponent() }
+    return (try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
+        .volumeAvailableCapacityForImportantUsage
 }
 
 /// Asks for a folder, starting in `folder`.

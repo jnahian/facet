@@ -47,13 +47,7 @@ struct TorrentSheet: View {
     private var size: Int64 {
         meta?.files.filter { selected.contains($0.index) }.reduce(0) { $0 + $1.size } ?? 0
     }
-    /// Free bytes on the folder's disk (the folder may not exist yet).
-    private var free: Int64? {
-        var url = URL(fileURLWithPath: folder)
-        while url.path != "/", !FileManager.default.fileExists(atPath: url.path) { url.deleteLastPathComponent() }
-        return (try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
-            .volumeAvailableCapacityForImportantUsage
-    }
+    private var free: Int64? { freeSpace(in: folder) }
     private var lowSpace: Bool { free.map { size > $0 } ?? false }
     private var ready: Bool { meta != nil && !selected.isEmpty && !busy }
 
