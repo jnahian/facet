@@ -9,7 +9,7 @@ struct FacetApp: App {
 
     var body: some Scene {
         Window("Facet", id: "main") {
-            MainView()
+            MainView().systemIntegration()
         }
         .defaultSize(width: 1000, height: 600)
         .commands {
@@ -34,10 +34,11 @@ struct FacetApp: App {
             if let id { DetailsView(id: id) }
         }
         .defaultSize(width: 640, height: 600)
+        .handlesExternalEvents(matching: [])  // an opened .torrent or magnet link is not for this window
         Settings {
             SettingsView().glassButtons()
         }
-        MenuBarExtra {
+        MenuBarExtra(isInserted: store.menuBarItem) {
             MenuBarMenu()
         } label: {
             MenuBarLabel()
@@ -60,18 +61,7 @@ private struct MenuBarLabel: View {
 
     var body: some View {
         Image(nsImage: menuBarIcon(store.isDownloading ? "menubar-downloading" : "menubar-idle"))
-            .onAppear {
-                store.showMain = {
-                    openWindow(id: "main")
-                    NSApp.activate()
-                    // macOS may refuse to activate an app the user is not in (a download sent
-                    // from the browser): the window still comes to the front.
-                    DispatchQueue.main.async {
-                        NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true }?
-                            .orderFrontRegardless()
-                    }
-                }
-            }
+            .onAppear { store.openMain(with: openWindow) }
     }
 }
 
@@ -96,6 +86,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     func applicationDidFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = self
         Store.shared.start()
+        Store.shared.followSettings()
+    }
+
+    // A .torrent file or a magnet link opened with Facet.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        Store.shared.open(urls)
+    }
+
+    // Facet started again, or its Dock icon clicked: the way back with the menu bar icon hidden.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if !hasVisibleWindows { Store.shared.showMain() }
+        return true
     }
 
     // Downloads go on with the window closed, unless "Keep running in the menu bar" is off.

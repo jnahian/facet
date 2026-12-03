@@ -143,7 +143,7 @@ final class Store {
         if burst.count <= 3 { notify(title, body) }
     }
 
-    private func notify(_ title: String, _ body: String) {
+    func notify(_ title: String, _ body: String) {
         guard settings["general"]["notifications"].bool ?? true else { return }
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, _ in
             guard granted else { return }
@@ -177,6 +177,7 @@ final class Store {
         case .torrent(let source):
             torrents.append(TorrentRequest(source: source))
             showMain()
+        case .clipboard(let urls): copied(urls)
         case .toolsProgress(let p):
             fetchingTool = p.total.map { p.downloaded >= $0 } == true ? nil : p
         case .settings(let settings): self.settings = settings

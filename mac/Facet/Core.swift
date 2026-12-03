@@ -345,6 +345,7 @@ enum CoreEvent: Decodable, Sendable {
     case batch(BatchInfo)
     case toolsProgress(ToolProgress)
     case torrent(String)
+    case clipboard([String])
     case queues([Queue])
     case settings(JSONValue)
     case playSound(String)
@@ -405,6 +406,7 @@ enum CoreEvent: Decodable, Sendable {
         case "batchRequested": self = .batch(try payload())
         case "toolsProgress": self = .toolsProgress(try payload())
         case "openTorrent": self = .torrent((try payload() as Torrent).source)
+        case "clipboardUrls": self = .clipboard(try payload())
         case "showMain": self = .showMain
         default: self = .other
         }

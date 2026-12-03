@@ -1,0 +1,158 @@
+import SwiftUI
+
+/// What the rest of macOS hands to Facet (opened files and links, drops, copied links) and how
+/// Facet shows itself there (appearance, menu bar item, Dock icon).
+extension Store {
+    private var mainIsOpen: Bool {
+        NSApp.windows.contains { $0.isVisible && $0.identifier?.rawValue.hasPrefix("main") == true }
+    }
+
+    /// Lets `showMain` open the main window. The menu bar icon gives the action, and so does
+    /// the window itself, as the icon may be hidden.
+    func openMain(with openWindow: OpenWindowAction) {
+        showMain = {
+            openWindow(id: "main")
+            NSApp.activate()
+            // macOS may refuse to activate an app the user is not in (a download sent
+            // from the browser): the window still comes to the front.
+            DispatchQueue.main.async {
+                NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true }?
+                    .orderFrontRegardless()
+            }
+        }
+    }
+
+    /// Starts addresses the way the New Download field does: one gets the Download File sheet,
+    /// several a list to choose from.
+    func open(_ text: String) {
+        showMain()
+        run {
+            if text.split(whereSeparator: \.isWhitespace).count > 1 {
+                try await Core.invoke("batch_from_text", ["text": text])
+            } else {
+                let info = try await Core.invoke("add_url", ["url": text], returning: CaptureInfo.self)
+                // A video page and a torrent get a sheet of their own, which the core asks for.
+                if info.kind != "video", info.kind != "torrent" { self.addCapture(info) }
+            }
+        }
+    }
+
+    /// Files and links opened with Facet or dropped on it: .torrent files and magnet links go
+    /// to the Add Torrent sheet, other links to `open(_:)`; other files are not for Facet.
+    func open(_ urls: [URL]) {
+        let torrents = urls.filter { $0.isFileURL ? $0.pathExtension.lowercased() == "torrent" : $0.scheme == "magnet" }
+        self.torrents += torrents.map { TorrentRequest(source: $0.isFileURL ? $0.path : $0.absoluteString) }
+        let links = urls.filter { !$0.isFileURL && $0.scheme != "magnet" }.map(\.absoluteString)
+        if !links.isEmpty {
+            open(links.joined(separator: "\n"))
+        } else if !torrents.isEmpty {
+            showMain()
+        }
+    }
+
+    /// Download links the core saw copied ("Watch the clipboard for links").
+    func copied(_ urls: [String]) {
+        if settings["clipboard"]["ask"].bool ?? true {
+            open(urls.joined(separator: "\n"))
+        } else {
+            run {
+                let added = try await Core.invoke("add_copied_links", ["urls": urls], returning: [DownloadItem].self)
+                if added.isEmpty { return }
+                self.notify("Added to the list", (added.prefix(3).map(\.fileName) + (added.count > 3 ? ["…"] : [])).joined(separator: "\n"))
+            }
+        }
+    }
+
+    /// Keeps the appearance and the Dock icon as the settings say, from now on.
+    func followSettings() {
+        withObservationTracking {
+            NSApp.appearance = switch settings["appearance"]["theme"].string {
+            case "light": NSAppearance(named: .aqua)
+            case "dark": NSAppearance(named: .darkAqua)
+            default: nil
+            }
+            syncDock(mainOpen: mainIsOpen)
+        } onChange: {
+            Task { @MainActor in self.followSettings() }
+        }
+    }
+
+    /// "Hide the Dock icon": no icon while Facet waits with its main window closed.
+    func syncDock(mainOpen: Bool) {
+        let hide = !mainOpen && settings["general"]["hideDockIcon"].bool ?? false
+        let policy: NSApplication.ActivationPolicy = hide ? .accessory : .regular
+        if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
+    }
+
+    /// Whether the menu bar item is there. Dragging it out of the menu bar hides it too.
+    var menuBarItem: Binding<Bool> {
+        Binding {
+            !(self.settings["general"]["hideTrayIcon"].bool ?? false)
+        } set: { shown in
+            self.set("general", "hideTrayIcon", !shown)
+            // The menu that opened the window is gone: Facet is not left with nothing to click.
+            if !shown, !self.mainIsOpen { self.showMain() }
+        }
+    }
+}
+
+extension View {
+    /// For the main window: it takes dropped links, text and .torrent files, and the Dock icon
+    /// is there while it is open.
+    func systemIntegration() -> some View { modifier(MainWindowIntegration()) }
+}
+
+private struct MainWindowIntegration: ViewModifier {
+    @Environment(\.openWindow) private var openWindow
+    private var store = Store.shared
+
+    func body(content: Content) -> some View {
+        content
+            .onDrop(of: [.fileURL, .url, .plainText], isTargeted: nil) { _ in
+                let dragged = NSPasteboard(name: .drag)
+                if let urls = dragged.readObjects(forClasses: [NSURL.self]) as? [URL], !urls.isEmpty {
+                    store.open(urls)
+                } else if let text = dragged.string(forType: .string) {
+                    store.open(text)
+                } else {
+                    return false
+                }
+                return true
+            }
+            .onAppear {
+                store.openMain(with: openWindow)
+                store.syncDock(mainOpen: true)
+            }
+            .onDisappear { store.syncDock(mainOpen: false) }
+    }
+}
+
+/// The settings of this file, for the General tab.
+struct SystemSettings: View {
+    private var store = Store.shared
+
+    var body: some View {
+        Section {
+            Picker("Appearance", selection: store.string("appearance", "theme")) {
+                Text("Same as the system").tag("system")
+                Text("Light").tag("light")
+                Text("Dark").tag("dark")
+            }
+            Toggle(isOn: Binding { !store.menuBarItem.wrappedValue } set: { store.menuBarItem.wrappedValue = !$0 }) {
+                Text("Hide the menu bar icon")
+                Text("Open Facet again to get its window back")
+            }
+            Toggle(isOn: store.bool("general", "hideDockIcon")) {
+                Text("Hide the Dock icon")
+                Text("While Facet waits with its window closed. The icon is back while the window is open")
+            }
+        }
+        Section("Clipboard") {
+            Toggle("Watch the clipboard for links", isOn: store.bool("clipboard", "monitor"))
+            Toggle(isOn: store.bool("clipboard", "ask")) {
+                Text("Ask before adding copied links")
+                Text("Off: copied links go straight into the list, to start whenever you want")
+            }
+        }
+    }
+}
