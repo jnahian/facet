@@ -290,6 +290,7 @@ struct MainView: View {
                         NSWorkspace.shared.activateFileViewerSelecting(
                             items.filter { $0.status == .completed }.map(\.fileURL))
                     }
+                    if items.count == 1 { ToolsMenu(item: first) { openWindow(id: "tools") } }
                 }
                 Button("Details") { openWindow(id: "details", value: first.id) }
                 Button("Properties…") { store.editingItem = first }

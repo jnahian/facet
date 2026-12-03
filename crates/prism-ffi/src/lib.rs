@@ -258,6 +258,16 @@ fn invoke(app: &App, cmd: &str, a: &Value) -> Result<Value, String> {
             ok(prism_native_host::registration::register(&options).map_err(|e| e.to_string())?)
         }
         "remove_completed" => ok(app.rt.block_on(core.remove_completed()).map_err(err)?),
+        // Tools: convert, make smaller, ZIP. ffmpeg is downloaded first if there is none
+        // (`toolsProgress`); the jobs report as `mediaJob` events.
+        "media_inspect" => ok(app.rt.block_on(core.media_inspect(arg(a, "paths")?))),
+        "media_plan" => ok(core.media_plan(
+            &arg::<Vec<prism_core::media::MediaInfo>>(a, "files")?,
+            arg(a, "targetBytes")?,
+        )),
+        "media_start" => ok(core.media_start(arg(a, "request")?).map_err(err)?),
+        "media_cancel" => ok(core.media_cancel(&arg::<String>(a, "id")?)),
+        "media_clear" => ok(core.media_clear()),
         _ => Err(format!("unknown command: {cmd}")),
     }
 }
@@ -380,6 +390,14 @@ mod tests {
                 "onlyFiles": null, "saveDir": null, "category": null, "mode": {"type": "later"}}),
         );
         assert_eq!(file["ok"]["category"], "other", "{file}");
+
+        // Tools: a file that is no picture, music or video needs no ffmpeg, and can't shrink.
+        let read = call("media_inspect", json!({"paths": [dir.path().join("notes.txt")]}));
+        assert_eq!(read["ok"][0]["kind"], "other", "{read}");
+        let plan = call("media_plan", json!({"files": read["ok"], "targetBytes": 20_000_000}));
+        assert!(plan["ok"][0]["verdict"].is_string(), "{plan}");
+        assert_eq!(call("media_cancel", json!({"id": "none"})), json!({"ok": null}));
+        assert_eq!(call("media_clear", json!({})), json!({"ok": []}));
 
         let left = call("delete_queue", json!({"id": id}));
         assert!(left["ok"].as_array().unwrap().iter().all(|q| q["name"] != "Night"), "{left}");

@@ -179,6 +179,7 @@ final class Store {
             showMain()
         case .toolsProgress(let p):
             fetchingTool = p.total.map { p.downloaded >= $0 } == true ? nil : p
+        case .mediaJob(let job): Tools.shared.update(job)
         case .settings(let settings): self.settings = settings
         case .queues(let list): queues = list
         case .playSound(let kind): play(kind)

@@ -28,12 +28,17 @@ struct FacetApp: App {
                     store.showMain()
                     store.editingQueue = Queue()
                 }
+                ToolsCommands()
             }
         }
         WindowGroup("Download Details", id: "details", for: String.self) { $id in
             if let id { DetailsView(id: id) }
         }
         .defaultSize(width: 640, height: 600)
+        Window("Tools", id: "tools") {
+            ToolsView().glassButtons()
+        }
+        .defaultSize(width: 620, height: 600)
         Settings {
             SettingsView().glassButtons()
         }

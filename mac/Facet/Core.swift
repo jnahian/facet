@@ -344,6 +344,7 @@ enum CoreEvent: Decodable, Sendable {
     case video(VideoCapture)
     case batch(BatchInfo)
     case toolsProgress(ToolProgress)
+    case mediaJob(MediaJob)
     case torrent(String)
     case queues([Queue])
     case settings(JSONValue)
@@ -404,6 +405,7 @@ enum CoreEvent: Decodable, Sendable {
         case "videoRequested": self = .video(try payload())
         case "batchRequested": self = .batch(try payload())
         case "toolsProgress": self = .toolsProgress(try payload())
+        case "mediaJob": self = .mediaJob(try payload())
         case "openTorrent": self = .torrent((try payload() as Torrent).source)
         case "showMain": self = .showMain
         default: self = .other
