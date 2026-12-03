@@ -30,6 +30,10 @@ struct FacetApp: App {
                 }
             }
         }
+        WindowGroup("Download Details", id: "details", for: String.self) { $id in
+            if let id { DetailsView(id: id) }
+        }
+        .defaultSize(width: 640, height: 600)
         Settings {
             SettingsView()
         }

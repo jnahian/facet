@@ -171,7 +171,15 @@ struct PostAction: Codable, Sendable {
 
 struct DownloadItem: Decodable, Identifiable, Sendable {
     let id: String
+    /// http, ftp, hls, dash, video or torrent.
+    let kind: String
     let url: String
+    let finalUrl: String?
+    /// The server takes up a stopped download where it was; nil until it has answered.
+    let resumable: Bool?
+    let connections: Int
+    /// Bytes per second; 0 is no limit of its own.
+    let speedLimit: Int64
     let fileName: String
     let saveDir: String
     let size: Int64?
@@ -195,8 +203,44 @@ struct Progress: Decodable, Sendable {
     let size: Int64?
     let speed: Int64
     let etaSecs: Int64?
+    let connections: Int
     let detail: String?
     let fraction: Double?
+}
+
+/// What the details window polls for (`prism_core::manager::ItemDetails`).
+struct ItemDetails: Decodable, Sendable {
+    /// A part of the file one connection downloads (HLS and DASH: one media segment, counted
+    /// instead of bytes).
+    struct Segment: Decodable, Sendable {
+        let start: Int64
+        let pos: Int64
+        let end: Int64
+        let speed: Int64
+        let state: String
+
+        var isActive: Bool { state == "active" && pos < end }
+        var fraction: Double { min(1, Double(pos - start) / Double(max(1, end - start))) }
+    }
+    struct Torrent: Decodable, Sendable {
+        struct Pieces: Decodable, Sendable {
+            let total: Int
+            let done: Int
+            /// The pieces in equal runs, in order: the share of each already downloaded.
+            let map: [Double]
+        }
+        struct Peer: Decodable, Sendable {
+            let address: String
+            let client: String?
+            let speed: Int64
+        }
+        let pieces: Pieces?
+        let peers: [Peer]
+    }
+    let segments: [Segment]
+    /// Bytes per second, one a second, oldest first.
+    let speedHistory: [Int64]
+    let torrent: Torrent?
 }
 
 struct Category: Decodable, Identifiable, Sendable {

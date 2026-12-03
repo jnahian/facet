@@ -23,6 +23,7 @@ struct Row: Identifiable {
 
 struct MainView: View {
     private var store = Store.shared
+    @Environment(\.openWindow) private var openWindow
     @State private var filter: Filter? = .all
     @State private var selection = Set<String>()
     @State private var search = ""
@@ -163,8 +164,14 @@ struct MainView: View {
         .contextMenu(forSelectionType: String.self) { ids in
             menu(for: ids)
         } primaryAction: { ids in
-            ids.compactMap { store.items[$0] }.filter { $0.status == .completed }
-                .forEach { NSWorkspace.shared.open($0.fileURL) }
+            // Finished files open; everything else shows its details.
+            for item in ids.compactMap({ store.items[$0] }) {
+                if item.status == .completed {
+                    NSWorkspace.shared.open(item.fileURL)
+                } else {
+                    openWindow(id: "details", value: item.id)
+                }
+            }
         }
         .overlay {
             if rows.isEmpty {
@@ -242,6 +249,7 @@ struct MainView: View {
                             items.filter { $0.status == .completed }.map(\.fileURL))
                     }
                 }
+                Button("Details") { openWindow(id: "details", value: first.id) }
                 Button("Copy Address") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(items.map(\.url).joined(separator: "\n"), forType: .string)
@@ -301,5 +309,5 @@ private struct StatusCell: View {
 }
 
 func bytes(_ count: Int64) -> String {
-    count.formatted(.byteCount(style: .file))
+    count.formatted(.byteCount(style: .file, spellsOutZero: false))
 }

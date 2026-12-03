@@ -181,6 +181,10 @@ fn invoke(app: &App, cmd: &str, a: &Value) -> Result<Value, String> {
                 arg(a, "mode")?,
             )
             .map_err(err)?),
+        "item_details" => ok(core.item_details(&arg::<String>(a, "id")?)),
+        "update_item" => ok(core
+            .update_item(&arg::<String>(a, "id")?, arg(a, "patch")?)
+            .map_err(err)?),
         "start_items" => ok(core.start_items(&arg::<Vec<String>>(a, "ids")?)),
         "pause_items" => ok(core.pause_items(&arg::<Vec<String>>(a, "ids")?)),
         "pause_all" => ok(core.pause_all()),
@@ -300,6 +304,14 @@ mod tests {
         );
         assert_eq!(added, json!({"ok": 1}));
         assert_eq!(call("cancel_video", json!({"id": "none"})), json!({"ok": null}));
+
+        // The details window: what it polls, and its speed limit.
+        let item = call("bootstrap", json!({}))["ok"]["items"][0]["id"].clone();
+        let details = call("item_details", json!({"id": item}));
+        assert!(details["ok"]["segments"].is_array(), "{details}");
+        assert!(details["ok"]["speedHistory"].is_array());
+        let limited = call("update_item", json!({"id": item, "patch": {"speedLimit": 2048}}));
+        assert_eq!(limited["ok"]["speedLimit"], 2048, "{limited}");
 
         // A magnet link typed in opens "Add torrent"; added for later, nothing connects.
         let magnet = "magnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10";
