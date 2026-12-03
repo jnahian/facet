@@ -47,10 +47,13 @@ struct AddURLSheet: View {
                     try await Core.invoke("batch_from_text", ["text": url])
                 } else if url.contains(/\[(\d+-\d+|[A-Za-z]-[A-Za-z])(:\d+)?\]/) {
                     try await Core.invoke("batch_from_pattern", ["pattern": url.trimmingCharacters(in: .whitespaces)])
+                } else if url.wholeMatch(of: /\s*(datasets\/)?[A-Za-z0-9][\w-]*\/[\w.-]+\s*/) != nil {
+                    // A Hugging Face model's name ("Qwen/Qwen3-8B").
+                    store.models.append(ModelRequest(source: url.trimmingCharacters(in: .whitespaces)))
                 } else {
                     let info = try await Core.invoke("add_url", ["url": url], returning: CaptureInfo.self)
-                    // So do a video page and a torrent.
-                    if info.kind != "video", info.kind != "torrent" { store.addCapture(info) }
+                    // So do a video page, a torrent and a Hugging Face model (it has no file name).
+                    if info.kind != "video", info.kind != "torrent", !info.fileName.isEmpty { store.addCapture(info) }
                 }
                 store.showAddURL = false
             } catch {

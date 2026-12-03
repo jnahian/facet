@@ -24,6 +24,10 @@ struct FacetApp: App {
                     store.torrents.append(TorrentRequest(source: path))
                 }
                 .keyboardShortcut("o")
+                Button("Download a Model from Hugging Face…") {
+                    store.showMain()
+                    store.models.append(ModelRequest(source: ""))
+                }
                 Button("New Queue…") {
                     store.showMain()
                     store.editingQueue = Queue()

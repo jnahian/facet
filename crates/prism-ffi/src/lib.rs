@@ -214,6 +214,27 @@ fn invoke(app: &App, cmd: &str, a: &Value) -> Result<Value, String> {
                 arg(a, "mode")?,
             )
             .map_err(err)?),
+        // Hugging Face models: the errors are codes the sheet explains (`hf:needsToken`, ...).
+        "hf_context" => ok(core.hf_context()),
+        "hf_repo" => ok(app
+            .rt
+            .block_on(core.hf_repo(&arg::<String>(a, "input")?))
+            .map_err(err)?),
+        "hf_search" => ok(app
+            .rt
+            .block_on(core.hf_search(&arg::<String>(a, "query")?))
+            .map_err(err)?),
+        "hf_present" => {
+            let p = &a["args"];
+            ok(core.hf_present(
+                arg(p, "kind")?,
+                &arg::<String>(p, "id")?,
+                &arg::<String>(p, "sha")?,
+                &arg::<std::path::PathBuf>(p, "folder")?,
+                &arg::<Vec<prism_core::huggingface::RepoFile>>(p, "files")?,
+            ))
+        }
+        "hf_add" => ok(core.hf_add(arg(a, "args")?).map_err(err)?),
         "item_details" => ok(core.item_details(&arg::<String>(a, "id")?)),
         "update_item" => ok(core
             .update_item(&arg::<String>(a, "id")?, arg(a, "patch")?)
@@ -380,6 +401,19 @@ mod tests {
                 "onlyFiles": null, "saveDir": null, "category": null, "mode": {"type": "later"}}),
         );
         assert_eq!(file["ok"]["category"], "other", "{file}");
+
+        // A Hugging Face model: its page typed in opens the model sheet, not the file dialog;
+        // the chosen files are added for later, and are then known to be in the list.
+        let page = call("add_url", json!({"url": "https://huggingface.co/Qwen/Qwen3-8B"}));
+        assert_eq!(page["ok"]["fileName"], "", "{page}");
+        assert!(call("hf_context", json!({}))["ok"]["folder"].is_string());
+        let model = json!({"kind": "model", "id": "Qwen/Qwen3-8B", "sha": "c0ffee",
+            "folder": dir.path(), "files": [{"path": "config.json", "size": 5, "sha256": null}]});
+        let mut later = model.clone();
+        later["mode"] = json!({"type": "later"});
+        assert_eq!(call("hf_add", json!({"args": later})), json!({"ok": 1}));
+        let present = call("hf_present", json!({"args": model}));
+        assert_eq!(present["ok"]["listed"], json!(["config.json"]), "{present}");
 
         let left = call("delete_queue", json!({"id": id}));
         assert!(left["ok"].as_array().unwrap().iter().all(|q| q["name"] != "Night"), "{left}");
