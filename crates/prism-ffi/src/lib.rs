@@ -236,6 +236,12 @@ fn invoke(app: &App, cmd: &str, a: &Value) -> Result<Value, String> {
         }
         "hf_add" => ok(core.hf_add(arg(a, "args")?).map_err(err)?),
         "item_details" => ok(core.item_details(&arg::<String>(a, "id")?)),
+        // "Extract" in the Download Complete window: a finished ZIP goes into a new folder
+        // beside it; the answer is that folder, for the app to open.
+        "extract_item" => {
+            let item = core.item(&arg::<String>(a, "id")?).ok_or("unknown item")?;
+            ok(prism_core::unzip::extract_zip(&item.path()).map_err(err)?)
+        }
         "update_item" => ok(core
             .update_item(&arg::<String>(a, "id")?, arg(a, "patch")?)
             .map_err(err)?),

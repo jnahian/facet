@@ -88,6 +88,7 @@ private struct GeneralSettings: View {
                 })
                 Toggle("Keep running in the menu bar when the window is closed", isOn: store.bool("general", "closeToTray"))
                 Toggle("Show notifications", isOn: store.bool("general", "notifications"))
+                Toggle("Show a window when a download finishes", isOn: store.bool("general", "showCompletionDialog"))
             }
             SystemSettings()
             Section("List") {

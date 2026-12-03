@@ -194,6 +194,9 @@ struct DownloadItem: Decodable, Identifiable, Sendable {
     /// Order inside its queue.
     let position: Int64
     let addedAt: Int64
+    /// Milliseconds, as `addedAt`: when it last started, and when it finished.
+    let lastTryAt: Int64?
+    let finishedAt: Int64?
     let trashed: Bool
     /// The site grabber project it was added from.
     let grabberProject: String?
