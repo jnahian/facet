@@ -90,6 +90,11 @@ private struct GeneralSettings: View {
                 Toggle("Show notifications", isOn: store.bool("general", "notifications"))
             }
             Section("List") {
+                Toggle("Confirm before deleting", isOn: store.bool("general", "confirmDelete"))
+                Toggle(isOn: store.bool("general", "useTrash")) {
+                    Text("Use the trash")
+                    Text("Deleted downloads can be restored until you empty the trash")
+                }
                 Toggle("Remove finished downloads whose file was deleted", isOn: store.bool("general", "removeDeletedFiles"))
                 NumberField(title: "Remove finished downloads after days (0 is never)", value: store.int("general", "removeFinishedAfterDays"))
             }

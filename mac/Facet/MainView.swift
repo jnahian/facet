@@ -28,6 +28,16 @@ struct MainView: View {
     @State private var selection = Set<String>()
     @State private var search = ""
     @State private var sortOrder = [KeyPathComparator(\Row.added, order: .reverse)]
+    @State private var deletion: Deletion?
+
+    /// A delete waiting for its answer; `withFiles` when "Delete with Files…" was chosen.
+    private struct Deletion {
+        let ids: Set<String>
+        let withFiles: Bool
+    }
+
+    /// Deleting takes downloads off the list for good: from the trash, or with the trash turned off.
+    private var permanent: Bool { filter == .trash || !(store.settings["general"]["useTrash"].bool ?? true) }
 
     private var rows: [Row] {
         let filter = filter ?? .all
@@ -82,6 +92,7 @@ struct MainView: View {
             }
             // A queue lists its downloads in the order it will run them.
             .onChange(of: filter) { old, new in
+                selection = []  // or Delete would also take the downloads selected in the view just left
                 let (was, now) = (isQueue(old), isQueue(new))
                 if now, !was { sortOrder = [KeyPathComparator(\Row.position)] }
                 if was, !now { sortOrder = [KeyPathComparator(\Row.added, order: .reverse)] }
@@ -127,6 +138,29 @@ struct MainView: View {
             Button("OK") {}
         } message: {
             Text(store.pendingAction ?? "")
+        }
+        .alert(
+            deletion?.withFiles == true ? "Delete with Files?" : permanent ? "Delete permanently?" : "Move to Trash?",
+            isPresented: Binding(get: { deletion != nil }, set: { _ in deletion = nil }),
+            presenting: deletion
+        ) { deletion in
+            if !deletion.withFiles {
+                Button(permanent ? "Delete" : "Move to Trash") { delete(deletion.ids, files: false) }
+            }
+            Button("Delete with Files", role: .destructive) { delete(deletion.ids, files: true) }
+            Button("Cancel", role: .cancel) {}
+        } message: { deletion in
+            let name = selected(deletion.ids).first?.fileName ?? ""
+            let one = deletion.ids.count == 1
+            if deletion.withFiles {
+                Text(one ? "“\(name)” and its downloaded file will be deleted. The file can't be restored."
+                    : "\(deletion.ids.count) downloads and their files will be deleted. The files can't be restored.")
+            } else {
+                let what = one ? "“\(name)”" : "\(deletion.ids.count) downloads"
+                Text((permanent ? "\(what) will be removed from the list."
+                    : "\(what) will move to the trash. You can restore \(one ? "it" : "them") from there.")
+                    + " Delete with Files also deletes \(one ? "the downloaded file" : "the downloaded files") from disk.")
+            }
         }
         .frame(minWidth: 760, minHeight: 400)
     }
@@ -229,7 +263,7 @@ struct MainView: View {
                 .disabled(!items.contains { status($0).canResume && !$0.trashed })
             Button("Pause", systemImage: "pause.fill") { store.invoke("pause_items", ["ids": Array(selection)]) }
                 .disabled(!items.contains { status($0).canPause })
-            Button("Delete", systemImage: "trash") { delete(selection) }
+            Button("Delete", systemImage: "trash") { askToDelete(selection) }
                 .disabled(items.isEmpty)
                 .keyboardShortcut(.delete, modifiers: [])
         }
@@ -240,7 +274,7 @@ struct MainView: View {
         if let first = items.first {
             if filter == .trash {
                 Button("Put Back") { store.invoke("restore_items", ["ids": Array(ids)]) }
-                Button("Delete from List") { delete(ids) }
+                Button("Delete from List…") { askToDelete(ids) }
                 Divider()
                 Button("Empty Trash") { store.invoke("empty_trash") }
             } else {
@@ -276,7 +310,8 @@ struct MainView: View {
                     Button("Move Down") { store.invoke("move_in_queue", ["ids": Array(ids), "delta": 1]) }
                 }
                 Divider()
-                Button("Move to Trash") { delete(ids) }
+                Button(permanent ? "Delete" : "Move to Trash") { askToDelete(ids) }
+                Button("Delete with Files…") { askToDelete(ids, withFiles: true) }
             }
         } else if filter == .trash {
             Button("Empty Trash") { store.invoke("empty_trash") }
@@ -287,9 +322,18 @@ struct MainView: View {
         }
     }
 
-    /// To the list's trash; from the trash, off the list for good. The files stay on disk.
-    private func delete(_ ids: Set<String>) {
-        store.invoke("delete_items", ["ids": Array(ids), "deleteFiles": false, "permanent": filter == .trash])
+    /// Asks first, unless "Confirm before deleting" is off; with files and from the trash it always asks.
+    private func askToDelete(_ ids: Set<String>, withFiles: Bool = false) {
+        if withFiles || filter == .trash || store.settings["general"]["confirmDelete"].bool ?? true {
+            deletion = Deletion(ids: ids, withFiles: withFiles)
+        } else {
+            delete(ids, files: false)
+        }
+    }
+
+    /// To the list's trash; from the trash, or with the trash turned off, off the list for good.
+    private func delete(_ ids: Set<String>, files: Bool) {
+        store.invoke("delete_items", ["ids": Array(ids), "deleteFiles": files, "permanent": filter == .trash])
         selection.subtract(ids)
     }
 }
