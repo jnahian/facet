@@ -13,6 +13,7 @@ struct FacetApp: App {
         }
         .defaultSize(width: 1000, height: 600)
         .commands {
+            CommandGroup(after: .appInfo) { CheckForUpdatesButton() }
             CommandGroup(replacing: .newItem) {
                 Button("New Download…") { store.showAddURL = true }
                     .keyboardShortcut("n")
@@ -109,6 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         UNUserNotificationCenter.current().delegate = self
         Store.shared.start()
         Store.shared.followSettings()
+        _ = updates
     }
 
     // A .torrent file or a magnet link opened with Facet.

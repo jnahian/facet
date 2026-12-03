@@ -4,6 +4,10 @@ name: Facet
 options:
   deploymentTarget:
     macOS: "14.0"
+packages:
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    from: "2.6.0"
 targets:
   Facet:
     type: application
@@ -18,7 +22,12 @@ targets:
       properties:
         CFBundleDisplayName: Facet
         CFBundleIconFile: Facet
-        CFBundleShortVersionString: "1.3.0"
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        # Sparkle: where new versions are announced, and the key their archives are signed with
+        # (its private half is in the releaser's Keychain, account "facet").
+        SUFeedURL: https://github.com/jnahian/facet/releases/latest/download/appcast.xml
+        SUPublicEDKey: CZ7ocqRvczzjD6zy3UuT1ssy2169ETp5laIDL6mUTnA=
         LSApplicationCategoryType: public.app-category.utilities
         CFBundleDocumentTypes:
           - CFBundleTypeName: BitTorrent file
@@ -27,6 +36,8 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: Magnet link
             CFBundleURLSchemes: [magnet]
+    dependencies:
+      - package: Sparkle
     preBuildScripts:
       - name: Build Rust core
         basedOnDependencyAnalysis: false
@@ -41,6 +52,9 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.facet.mac
+        # scripts/release-mac.sh sets both for a release.
+        MARKETING_VERSION: "1.3.0"
+        CURRENT_PROJECT_VERSION: "1"
         EXECUTABLE_NAME: prism
         SWIFT_VERSION: "6.0"
         SWIFT_OBJC_BRIDGING_HEADER: Facet/Bridge.h
