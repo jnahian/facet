@@ -51,6 +51,7 @@ struct MainView: View {
                 case .finished: if item.status != .completed { return false }
                 case .category(let id): if item.category != id { return false }
                 case .queue(let id): if item.queueId != id { return false }
+                case .grabber(let id): if item.grabberProject != id { return false }
                 }
                 return query.isEmpty || item.fileName.lowercased().contains(query)
                     || item.url.lowercased().contains(query)
@@ -86,6 +87,7 @@ struct MainView: View {
                             .buttonStyle(.plain)
                     }
                 }
+                GrabberSection(filter: $filter)
                 Section {
                     Label("Trash", systemImage: "trash").tag(Filter.trash)
                 }
@@ -127,6 +129,9 @@ struct MainView: View {
         }
         .sheet(item: $store.editingItem) { item in
             PropertiesSheet(item: item).glassButtons()
+        }
+        .sheet(item: $store.grabber) { request in
+            GrabberSheet(request: request).glassButtons()
         }
         .alert("Facet", isPresented: Binding(get: { store.error != nil }, set: { _ in store.error = nil })) {
             Button("OK") {}
