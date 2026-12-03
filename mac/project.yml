@@ -44,11 +44,23 @@ targets:
         script: |
           export PATH="$HOME/.cargo/bin:/opt/homebrew/opt/rustup/bin:/opt/homebrew/bin:$PATH"
           cd "$SRCROOT/.." && cargo build --release -p prism-ffi -p prism-native-host
+      - name: Build browser extension
+        basedOnDependencyAnalysis: false
+        script: |
+          export PATH="/opt/homebrew/bin:$PATH"
+          cd "$SRCROOT/../extension" && { [ -d node_modules ] || npm ci; } && npm run build
     postBuildScripts:
       # The browsers start it; it finds the app as `prism` next to itself.
       - name: Copy native messaging host
         basedOnDependencyAnalysis: false
         script: cp "$SRCROOT/../target/release/prism-native-host" "$BUILT_PRODUCTS_DIR/$EXECUTABLE_FOLDER_PATH/"
+      # "Set Up Browser Extension…" shows these folders.
+      - name: Copy browser extension
+        basedOnDependencyAnalysis: false
+        script: |
+          to="$BUILT_PRODUCTS_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Extension"
+          rm -rf "$to" && mkdir -p "$to"
+          cp -R "$SRCROOT/../extension/build/chromium" "$SRCROOT/../extension/build/firefox" "$to/"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.facet.mac

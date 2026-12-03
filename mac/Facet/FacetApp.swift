@@ -13,7 +13,10 @@ struct FacetApp: App {
         }
         .defaultSize(width: 1000, height: 600)
         .commands {
-            CommandGroup(after: .appInfo) { CheckForUpdatesButton() }
+            CommandGroup(after: .appInfo) {
+                CheckForUpdatesButton()
+                SetUpExtensionButton()
+            }
             CommandGroup(replacing: .newItem) {
                 Button("New Download…") { store.showAddURL = true }
                     .keyboardShortcut("n")
@@ -58,6 +61,10 @@ struct FacetApp: App {
             ToolsView().glassButtons()
         }
         .defaultSize(width: 620, height: 600)
+        Window("Browser Extension", id: "extension") {
+            ExtensionSetupView().glassButtons()
+        }
+        .defaultSize(width: 520, height: 580)
         Settings {
             SettingsView().glassButtons()
         }

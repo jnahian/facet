@@ -62,8 +62,8 @@ Facet's interface is in English only.
 
 ## Download
 
-Get `Facet-<version>.zip` from the **[latest release](https://github.com/jnahian/facet/releases/latest)**,
-unzip it and move `Facet.app` to Applications.
+Get `Facet-<version>.dmg` from the **[latest release](https://github.com/jnahian/facet/releases/latest)**,
+open it and drag Facet onto Applications.
 
 > **First start:** Facet is not signed with an Apple Developer ID, so macOS refuses to open it
 > at first. Run `xattr -dr com.apple.quarantine /Applications/Facet.app` once, or use
@@ -74,14 +74,21 @@ you allow it. Every update is checked against Facet's signing key before it is i
 
 ## Browser extension
 
-Facet works with Prism's extension:
-**[Prism Download Manager in the Chrome Web Store](https://chromewebstore.google.com/detail/prism-download-manager/mmcdeiglkbfbicdjboocmhehodogilfl)**
-for Chrome, Edge, Brave, Opera and Vivaldi. Facet registers itself with the browsers each time it
-starts. Firefox and troubleshooting: [browser extension guide](docs/guide/browser-extension.md)
-(written for Prism; the steps are the same).
+Facet has its own build of Prism's extension, **Facet Download Manager**, inside the app. It is not
+in the browser stores yet, so it is added by hand: **Facet → Set Up Browser Extension…** shows the
+folder and the steps for Chrome, Edge, Brave, Opera, Vivaldi and Firefox. Facet updates the
+extension with itself.
 
-Facet and Prism share the extension and the data folder (`~/Library/Application Support/Prism`),
-so run one of them, not both.
+Prism's own extension works with Facet too:
+**[Prism Download Manager in the Chrome Web Store](https://chromewebstore.google.com/detail/prism-download-manager/mmcdeiglkbfbicdjboocmhehodogilfl)**.
+Use one of the two, not both: each would catch the same download.
+
+Facet registers itself with the browsers each time it starts. Troubleshooting:
+[browser extension guide](docs/guide/browser-extension.md) (written for Prism; the steps are the
+same).
+
+Facet and Prism share the data folder (`~/Library/Application Support/Prism`), so run one of them,
+not both.
 
 ## Build from source
 
