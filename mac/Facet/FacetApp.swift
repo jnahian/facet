@@ -29,6 +29,10 @@ struct FacetApp: App {
                     store.editingQueue = Queue()
                 }
             }
+            CommandGroup(before: .windowArrangement) {
+                Button("Mini Window") { MiniWindow.toggle() }
+                Button("Drop Zone") { DropzoneWindow.toggle() }
+            }
         }
         WindowGroup("Download Details", id: "details", for: String.self) { $id in
             if let id { DetailsView(id: id) }

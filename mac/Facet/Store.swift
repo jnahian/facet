@@ -189,7 +189,7 @@ final class Store {
         case .exit: NSApp.terminate(nil)
         case .completed(let item):
             upsert([item])
-            notifyFinished("Download complete", item.fileName)
+            if !CompleteWindow.show(item) { notifyFinished("Download complete", item.fileName) }
         case .failed(let item):
             upsert([item])
             notifyFinished("Download failed", [item.fileName, item.error].compactMap { $0 }.joined(separator: "\n"))
