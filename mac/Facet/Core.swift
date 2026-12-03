@@ -292,6 +292,23 @@ struct CaptureInfo: Decodable, Identifiable, Sendable {
     let already: String?
 }
 
+/// Several links to choose from: a range of addresses, a pasted list or a page's links.
+struct BatchInfo: Decodable, Identifiable, Sendable {
+    struct Entry: Decodable, Identifiable, Sendable {
+        let url: String
+        let fileName: String
+        let size: Int64?
+        let category: String
+        /// The link's text on its page.
+        let text: String?
+        var id: String { url }
+    }
+
+    let id: String
+    let title: String
+    let entries: [Entry]
+}
+
 /// A video page waiting for its quality to be chosen.
 struct VideoCapture: Decodable, Identifiable, Sendable {
     let id: String
@@ -322,6 +339,7 @@ enum CoreEvent: Decodable, Sendable {
     case categories([Category])
     case capture(CaptureInfo)
     case video(VideoCapture)
+    case batch(BatchInfo)
     case toolsProgress(ToolProgress)
     case torrent(String)
     case queues([Queue])
@@ -381,6 +399,7 @@ enum CoreEvent: Decodable, Sendable {
         case "categoriesChanged": self = .categories(try payload())
         case "captureRequested", "captureUpdated": self = .capture(try payload())
         case "videoRequested": self = .video(try payload())
+        case "batchRequested": self = .batch(try payload())
         case "toolsProgress": self = .toolsProgress(try payload())
         case "openTorrent": self = .torrent((try payload() as Torrent).source)
         case "showMain": self = .showMain

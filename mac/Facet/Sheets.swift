@@ -10,9 +10,12 @@ struct AddURLSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("New Download").font(.headline)
-            TextField("Address", text: $url, prompt: Text("https://, ftp:// or magnet:"))
+            TextField("Address", text: $url, prompt: Text("https://, ftp:// or magnet:"), axis: .vertical)
+                .lineLimit(1...6)
                 .textFieldStyle(.roundedBorder)
                 .onSubmit(add)
+            Text("Several addresses, or a range such as photo-[001-120].jpg, give a list to choose from.")
+                .font(.callout).foregroundStyle(.secondary)
             if let error {
                 Text(error).font(.callout).foregroundStyle(.red)
             }
@@ -39,9 +42,16 @@ struct AddURLSheet: View {
         busy = true
         Task {
             do {
-                let info = try await Core.invoke("add_url", ["url": url], returning: CaptureInfo.self)
-                // A video page and a torrent get sheets of their own, which the core asks for.
-                if info.kind != "video", info.kind != "torrent" { store.addCapture(info) }
+                // A list gets a sheet of its own, which the core asks for.
+                if url.split(whereSeparator: \.isWhitespace).count > 1 {
+                    try await Core.invoke("batch_from_text", ["text": url])
+                } else if url.contains(/\[(\d+-\d+|[A-Za-z]-[A-Za-z])(:\d+)?\]/) {
+                    try await Core.invoke("batch_from_pattern", ["pattern": url.trimmingCharacters(in: .whitespaces)])
+                } else {
+                    let info = try await Core.invoke("add_url", ["url": url], returning: CaptureInfo.self)
+                    // So do a video page and a torrent.
+                    if info.kind != "video", info.kind != "torrent" { store.addCapture(info) }
+                }
                 store.showAddURL = false
             } catch {
                 self.error = error.localizedDescription

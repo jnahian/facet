@@ -96,7 +96,7 @@ struct MainView: View {
         .searchable(text: $search)
         .toolbar { toolbar }
         .sheet(isPresented: Binding(
-            get: { store.showAddURL || !store.captures.isEmpty || !store.videos.isEmpty || !store.torrents.isEmpty },
+            get: { store.showAddURL || !store.captures.isEmpty || !store.videos.isEmpty || !store.torrents.isEmpty || !store.batches.isEmpty },
             set: { if !$0 { store.showAddURL = false } }
         )) {
             if let capture = store.captures.first {
@@ -105,6 +105,8 @@ struct MainView: View {
                 VideoSheet(capture: video).id(video.id)
             } else if let torrent = store.torrents.first {
                 TorrentSheet(request: torrent).id(torrent.id)
+            } else if let batch = store.batches.first {
+                BatchSheet(batch: batch).id(batch.id)
             } else {
                 AddURLSheet()
             }

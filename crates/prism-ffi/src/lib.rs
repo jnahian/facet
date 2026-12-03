@@ -4,8 +4,10 @@
 //! arguments and a JSON answer, and every [`CoreEvent`] reaches the app as JSON. Commands are
 //! added here as the Swift UI grows to need them (`app/src-tauri/src/commands.rs` is the list).
 
-use prism_core::events::{CaptureSource, CoreEvent};
-use prism_core::manager::{CaptureDecision, Core, CoreOptions, NewItem, VideoDecision};
+use prism_core::events::{BatchEntry, CaptureSource, CoreEvent};
+use prism_core::manager::{
+    BatchDecision, CaptureDecision, Core, CoreOptions, NewItem, VideoDecision,
+};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::ffi::{CStr, CString, c_char};
@@ -156,6 +158,31 @@ fn invoke(app: &App, cmd: &str, a: &Value) -> Result<Value, String> {
             arg(a, "username")?,
             arg(a, "password")?,
         )),
+        // Several links to choose from: the core asks for the sheet itself (`batchRequested`).
+        // A range in the address, as in `photo-[001-120].jpg`:
+        "batch_from_pattern" => ok(core
+            .batch_from_pattern(&arg::<String>(a, "pattern")?)
+            .map_err(err)?),
+        // Every address found in the text:
+        "batch_from_text" => {
+            let entries: Vec<BatchEntry> = arg::<String>(a, "text")?
+                .split_whitespace()
+                .filter(|t| t.contains("://") || t.starts_with("magnet:"))
+                .map(|url| BatchEntry {
+                    url: url.to_string(),
+                    ..Default::default()
+                })
+                .collect();
+            if entries.is_empty() {
+                return Err("No addresses found".into());
+            }
+            ok(core.open_batch("Links from text".into(), None, entries))
+        }
+        "confirm_batch" => {
+            let decision: BatchDecision = arg(a, "decision")?;
+            ok(core.confirm_batch(decision).map_err(err)?.len())
+        }
+        "cancel_batch" => ok(core.cancel_batch(&arg::<String>(a, "id")?)),
         // Formats of a video page; yt-dlp is downloaded first if there is none (`toolsProgress`).
         "probe_video" => ok(app
             .rt
@@ -314,6 +341,19 @@ mod tests {
             call("reprobe_capture", json!({"id": "none", "username": "u", "password": "p"})),
             json!({"ok": null})
         );
+
+        // Several links: a range makes a list, and the chosen ones are added for later.
+        let batch = call("batch_from_pattern", json!({"pattern": "https://example.invalid/f[1-3].zip"}));
+        assert_eq!(batch["ok"]["entries"][2]["fileName"], "f3.zip", "{batch}");
+        let added = call(
+            "confirm_batch",
+            json!({"decision": {"id": batch["ok"]["id"], "mode": {"type": "later"},
+                "urls": ["https://example.invalid/f1.zip", "https://example.invalid/f3.zip"]}}),
+        );
+        assert_eq!(added, json!({"ok": 2}));
+        let text = call("batch_from_text", json!({"text": "see https://example.invalid/a.pdf and b"}));
+        assert_eq!(text["ok"]["entries"].as_array().map(Vec::len), Some(1), "{text}");
+        assert_eq!(call("cancel_batch", json!({"id": text["ok"]["id"]})), json!({"ok": null}));
 
         // The details window: what it polls, and its speed limit.
         let item = call("bootstrap", json!({}))["ok"]["items"][0]["id"].clone();

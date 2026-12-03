@@ -27,6 +27,7 @@ final class Store {
     var videos: [VideoCapture] = []
     /// Torrents waiting in the Add Torrent sheet, oldest first.
     var torrents: [TorrentRequest] = []
+    var batches: [BatchInfo] = []
     /// The tool the core is downloading for the video sheet.
     var fetchingTool: ToolProgress?
     var showAddURL = false
@@ -167,6 +168,9 @@ final class Store {
             showMain()
         case .video(let video):
             videos.append(video)
+            showMain()
+        case .batch(let batch):
+            batches.append(batch)
             showMain()
         case .torrent(let source):
             torrents.append(TorrentRequest(source: source))
