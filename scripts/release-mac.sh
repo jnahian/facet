@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds Facet's release, signs it for Sparkle and publishes it on GitHub, where the app's
 # updater finds it. Needs xcodegen, gh and the Sparkle key in the Keychain (account "facet").
-# Usage: scripts/release-mac.sh 1.3.1
+# Usage: scripts/release-mac.sh 1.0.0-beta
 set -eu
 version=$1
 cd "$(dirname "$0")/../mac"

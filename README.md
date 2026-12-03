@@ -103,7 +103,7 @@ The build runs `cargo` itself. A Debug build keeps its downloads apart from the 
 To publish a release (needs `gh` and the Sparkle signing key in the Keychain):
 
 ```bash
-scripts/release-mac.sh 1.3.1
+scripts/release-mac.sh 1.0.0-beta
 ```
 
 ### Layout
