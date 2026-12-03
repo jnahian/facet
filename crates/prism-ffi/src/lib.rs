@@ -278,6 +278,10 @@ fn invoke(app: &App, cmd: &str, a: &Value) -> Result<Value, String> {
             let options = prism_native_host::registration::RegisterOptions::new(&host);
             ok(prism_native_host::registration::register(&options).map_err(|e| e.to_string())?)
         }
+        // Copied links with "Ask before adding copied links" off: into the list, to start later.
+        "add_copied_links" => ok(core
+            .add_copied_links(&arg::<Vec<String>>(a, "urls")?)
+            .map_err(err)?),
         "remove_completed" => ok(app.rt.block_on(core.remove_completed()).map_err(err)?),
         "statistics" => ok(core.statistics().map_err(err)?),
         "clear_statistics" => ok(core.clear_statistics().map_err(err)?),
@@ -334,6 +338,7 @@ mod tests {
         ] {
             assert_eq!(call(cmd, args.clone()), json!({"ok": null}), "{cmd} {args}");
         }
+        assert_eq!(call("add_copied_links", json!({"urls": []})), json!({"ok": []}));
 
         let settings = call("update_settings", json!({"patch": {"downloads": {"maxSimultaneous": 2}}}));
         assert_eq!(settings["ok"]["downloads"]["maxSimultaneous"], 2);

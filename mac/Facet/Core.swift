@@ -347,6 +347,7 @@ enum CoreEvent: Decodable, Sendable {
     case torrent(String)
     /// A Hugging Face model's name or link ("": search), for the Download a Model sheet.
     case model(String)
+    case clipboard([String])
     case queues([Queue])
     case settings(JSONValue)
     case playSound(String)
@@ -408,6 +409,7 @@ enum CoreEvent: Decodable, Sendable {
         case "toolsProgress": self = .toolsProgress(try payload())
         case "openTorrent": self = .torrent((try payload() as Torrent).source)
         case "openModel": self = .model((try payload() as Torrent).source)
+        case "clipboardUrls": self = .clipboard(try payload())
         case "showMain": self = .showMain
         default: self = .other
         }

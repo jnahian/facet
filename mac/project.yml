@@ -20,6 +20,13 @@ targets:
         CFBundleIconFile: Facet
         CFBundleShortVersionString: "1.3.0"
         LSApplicationCategoryType: public.app-category.utilities
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: BitTorrent file
+            CFBundleTypeRole: Viewer
+            CFBundleTypeExtensions: [torrent]
+        CFBundleURLTypes:
+          - CFBundleURLName: Magnet link
+            CFBundleURLSchemes: [magnet]
     preBuildScripts:
       - name: Build Rust core
         basedOnDependencyAnalysis: false

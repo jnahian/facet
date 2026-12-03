@@ -89,6 +89,7 @@ private struct GeneralSettings: View {
                 Toggle("Keep running in the menu bar when the window is closed", isOn: store.bool("general", "closeToTray"))
                 Toggle("Show notifications", isOn: store.bool("general", "notifications"))
             }
+            SystemSettings()
             Section("List") {
                 Toggle("Confirm before deleting", isOn: store.bool("general", "confirmDelete"))
                 Toggle(isOn: store.bool("general", "useTrash")) {
