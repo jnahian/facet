@@ -87,7 +87,7 @@ struct MainView: View {
                 if was, !now { sortOrder = [KeyPathComparator(\Row.added, order: .reverse)] }
             }
             .sheet(item: $store.editingQueue) { queue in
-                QueueEditor(queue: queue)
+                QueueEditor(queue: queue).glassButtons()
             }
             .navigationSplitViewColumnWidth(min: 170, ideal: 200)
         } detail: {
@@ -99,17 +99,20 @@ struct MainView: View {
             get: { store.showAddURL || !store.captures.isEmpty || !store.videos.isEmpty || !store.torrents.isEmpty || !store.batches.isEmpty },
             set: { if !$0 { store.showAddURL = false } }
         )) {
-            if let capture = store.captures.first {
-                CaptureSheet(info: capture).id(capture.id)
-            } else if let video = store.videos.first {
-                VideoSheet(capture: video).id(video.id)
-            } else if let torrent = store.torrents.first {
-                TorrentSheet(request: torrent).id(torrent.id)
-            } else if let batch = store.batches.first {
-                BatchSheet(batch: batch).id(batch.id)
-            } else {
-                AddURLSheet()
+            Group {
+                if let capture = store.captures.first {
+                    CaptureSheet(info: capture).id(capture.id)
+                } else if let video = store.videos.first {
+                    VideoSheet(capture: video).id(video.id)
+                } else if let torrent = store.torrents.first {
+                    TorrentSheet(request: torrent).id(torrent.id)
+                } else if let batch = store.batches.first {
+                    BatchSheet(batch: batch).id(batch.id)
+                } else {
+                    AddURLSheet()
+                }
             }
+            .glassButtons()
         }
         .alert("Facet", isPresented: Binding(get: { store.error != nil }, set: { _ in store.error = nil })) {
             Button("OK") {}

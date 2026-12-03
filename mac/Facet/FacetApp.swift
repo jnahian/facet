@@ -35,7 +35,7 @@ struct FacetApp: App {
         }
         .defaultSize(width: 640, height: 600)
         Settings {
-            SettingsView()
+            SettingsView().glassButtons()
         }
         MenuBarExtra {
             MenuBarMenu()
@@ -112,5 +112,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
         [.banner, .sound]
+    }
+}
+
+extension View {
+    /// Liquid Glass buttons on macOS 26 and later; before that, the system's own.
+    @ViewBuilder func glassButtons() -> some View {
+        if #available(macOS 26, *) { buttonStyle(.glass).buttonBorderShape(.capsule) } else { self }
+    }
+
+    /// The same for the button Return presses.
+    @ViewBuilder func prominentGlassButton() -> some View {
+        if #available(macOS 26, *) { buttonStyle(.glassProminent).buttonBorderShape(.capsule) } else { self }
     }
 }

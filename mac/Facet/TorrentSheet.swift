@@ -155,7 +155,7 @@ struct TorrentSheet: View {
             .fixedSize()
             .disabled(!ready)
             Button("Start Download") { add(["type": "now"]) }
-                .keyboardShortcut(.defaultAction)
+                .keyboardShortcut(.defaultAction).prominentGlassButton()
                 .disabled(!ready || lowSpace)
         }
         .padding([.horizontal, .bottom], 20)

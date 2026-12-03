@@ -24,7 +24,7 @@ struct AddURLSheet: View {
                 Button("Cancel", role: .cancel) { store.showAddURL = false }
                     .keyboardShortcut(.cancelAction)
                 Button("Continue", action: add)
-                    .keyboardShortcut(.defaultAction)
+                    .keyboardShortcut(.defaultAction).prominentGlassButton()
                     .disabled(busy || url.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }
@@ -168,7 +168,7 @@ struct CaptureSheet: View {
                 }
                 .fixedSize()
                 Button("Download") { confirm(["type": "now"]) }
-                    .keyboardShortcut(.defaultAction)
+                    .keyboardShortcut(.defaultAction).prominentGlassButton()
                     .disabled(lowSpace)
             }
             .disabled(name.isEmpty)

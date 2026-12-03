@@ -50,7 +50,7 @@ struct DetailsView: View {
             .padding(20)
             .frame(maxHeight: .infinity, alignment: .top)
             Divider()
-            footer(item, status)
+            footer(item, status).glassButtons()
         }
         .frame(minWidth: 620, minHeight: 500)
         .navigationTitle([status.label, status == .completed ? nil : percent, item.fileName].compactMap { $0 }.joined(separator: " · "))
@@ -255,11 +255,11 @@ struct DetailsView: View {
                 }
             }
             if status == .completed {
-                Button("Open") { NSWorkspace.shared.open(item.fileURL) }.keyboardShortcut(.defaultAction)
+                Button("Open") { NSWorkspace.shared.open(item.fileURL) }.keyboardShortcut(.defaultAction).prominentGlassButton()
             } else if status.canPause {
-                Button("Pause") { store.invoke("pause_items", ["ids": [id]]) }.keyboardShortcut(.defaultAction)
+                Button("Pause") { store.invoke("pause_items", ["ids": [id]]) }.keyboardShortcut(.defaultAction).prominentGlassButton()
             } else {
-                Button("Resume") { store.invoke("start_items", ["ids": [id]]) }.keyboardShortcut(.defaultAction)
+                Button("Resume") { store.invoke("start_items", ["ids": [id]]) }.keyboardShortcut(.defaultAction).prominentGlassButton()
             }
         }
         .padding(.horizontal, 20).padding(.vertical, 12)

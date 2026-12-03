@@ -103,7 +103,7 @@ struct BatchSheet: View {
                     }
                     .fixedSize()
                     Button("Download \(selected.count)") { confirm(["type": "now"]) }
-                        .keyboardShortcut(.defaultAction)
+                        .keyboardShortcut(.defaultAction).prominentGlassButton()
                 }
                 .disabled(selected.isEmpty)
             }

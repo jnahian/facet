@@ -391,7 +391,7 @@ struct VideoSheet: View {
                 }
                 .fixedSize()
                 Button(downloadTitle) { confirm(["type": "now"]) }
-                    .keyboardShortcut(.defaultAction)
+                    .keyboardShortcut(.defaultAction).prominentGlassButton()
             }
             .disabled(picked == nil || busy || (isPlaylist && selected.isEmpty) || (part && range == nil))
         }

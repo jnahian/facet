@@ -72,7 +72,7 @@ struct QueueEditor: View {
                         store.editingQueue = nil
                     }
                 }
-                .keyboardShortcut(.defaultAction)
+                .keyboardShortcut(.defaultAction).prominentGlassButton()
                 .disabled(queue.name.trimmingCharacters(in: .whitespaces).isEmpty)
             }
             .padding([.horizontal, .bottom], 20)
