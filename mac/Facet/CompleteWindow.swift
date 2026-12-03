@@ -57,6 +57,16 @@ private struct CompleteView: View {
             .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
             .onDrag { NSItemProvider(contentsOf: item.fileURL) ?? NSItemProvider() }
             .help("Drag the file into a chat, an e-mail or a folder")
+            let tools = ToolsMenu(item: item) {
+                store.showTools()
+                close()
+            }
+            if !tools.quick.isEmpty {
+                HStack {
+                    Spacer()
+                    tools.fixedSize()
+                }
+            }
             HStack {
                 Toggle("Don't show again", isOn: Binding {
                     !(store.settings["general"]["showCompletionDialog"].bool ?? true)

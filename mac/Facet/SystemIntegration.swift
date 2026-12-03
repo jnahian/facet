@@ -10,6 +10,10 @@ extension Store {
     /// Lets `showMain` open the main window. The menu bar icon gives the action, and so does
     /// the window itself, as the icon may be hidden.
     func openMain(with openWindow: OpenWindowAction) {
+        showTools = {
+            openWindow(id: "tools")
+            NSApp.activate()
+        }
         showMain = {
             openWindow(id: "main")
             NSApp.activate()

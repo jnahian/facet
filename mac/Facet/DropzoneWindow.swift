@@ -5,7 +5,7 @@ import SwiftUI
 /// and .torrent files dropped on it are sent the way New Download sends them.
 @MainActor enum DropzoneWindow {
     private static let panel: NSPanel = {
-        let panel = floatingPanel(DropzoneTarget(rootView: DropzoneView()), style: .borderless, name: "dropzone")
+        let panel = floatingPanel(DropzoneTarget(rootView: DropzoneView()), style: .borderless, name: "dropzone", down: 160)
         panel.isOpaque = false
         panel.backgroundColor = .clear
         return panel

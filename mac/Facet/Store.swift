@@ -45,6 +45,8 @@ final class Store {
     var error: String?
     /// Opens the main window and brings Facet forward (set by the menu bar icon).
     @ObservationIgnored var showMain: () -> Void = {}
+    /// Opens the Tools window, for the panels that are no SwiftUI scene.
+    @ObservationIgnored var showTools: () -> Void = {}
     @ObservationIgnored private var sound: NSSound?
     /// When the current burst of "Download complete" / "Download failed" notifications began,
     /// and how many it has: at most three in ten seconds, as hundreds of files can finish at once.

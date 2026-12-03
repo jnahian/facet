@@ -130,7 +130,7 @@ struct ToolsMenu: View {
     let show: () -> Void
 
     /// The formats offered right in the menu, most useful first, the file's own left out.
-    private var quick: [String] {
+    var quick: [String] {
         let ext = (item.fileName as NSString).pathExtension.lowercased()
         let own = ["m4b": "m4a", "oga": "ogg", "jpeg": "jpg", "jfif": "jpg", "m4v": "mp4"][ext] ?? ext
         let list: [String] = if ["jpg", "jpeg", "jfif", "png", "webp", "heic", "heif", "avif", "bmp", "tif", "tiff", "gif"].contains(ext) {

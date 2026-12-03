@@ -67,6 +67,11 @@ struct ZipContents: View {
         self.folder = folder
     }
 
+    /// Every file and folder, so the list is as tall as its rows all opened, up to a limit.
+    private func count(_ nodes: [ZipNode]) -> Int {
+        nodes.reduce(0) { $0 + 1 + count($1.children ?? []) }
+    }
+
     var body: some View {
         DisclosureGroup(isExpanded: $open) {
             if let problem {
@@ -74,7 +79,8 @@ struct ZipContents: View {
             } else if let rows, rows.isEmpty {
                 Text("This archive is empty.").foregroundStyle(.secondary)
             } else if let rows {
-                List(rows, children: \.children, rowContent: row).frame(height: 200)
+                List(rows, children: \.children, rowContent: row)
+                    .frame(height: min(200, CGFloat(count(rows)) * 28 + 12))
             } else {
                 HStack {
                     ProgressView().controlSize(.small)

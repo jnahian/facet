@@ -2,8 +2,9 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// A panel that floats above every window, on every desktop, and never takes the keyboard from
-/// the app the user is in. It fits its content and remembers where it was left under `name`.
-@MainActor func floatingPanel(_ content: NSView, style: NSWindow.StyleMask, name: String? = nil) -> NSPanel {
+/// the app the user is in. It fits its content and remembers where it was left under `name`;
+/// at first it is in the screen's top right corner, `down` points lower.
+@MainActor func floatingPanel(_ content: NSView, style: NSWindow.StyleMask, name: String? = nil, down: CGFloat = 0) -> NSPanel {
     let panel = NSPanel(contentRect: .zero, styleMask: style.union(.nonactivatingPanel), backing: .buffered, defer: true)
     panel.level = .floating
     panel.hidesOnDeactivate = false
@@ -12,7 +13,7 @@ import UniformTypeIdentifiers
     panel.contentView = content
     panel.setContentSize(content.fittingSize)
     if let screen = NSScreen.main?.visibleFrame {
-        panel.setFrameTopLeftPoint(NSPoint(x: screen.maxX - panel.frame.width - 20, y: screen.maxY - 20))
+        panel.setFrameTopLeftPoint(NSPoint(x: screen.maxX - panel.frame.width - 20, y: screen.maxY - 20 - down))
     }
     if let name { panel.setFrameAutosaveName(name) }
     return panel
