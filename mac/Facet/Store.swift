@@ -19,6 +19,8 @@ final class Store {
     var settings = JSONValue.null
     /// The queue in the editor sheet (a new one has no id yet).
     var editingQueue: Queue?
+    /// The download in the properties sheet.
+    var editingItem: DownloadItem?
     /// What a finished queue is about to do to the Mac, for the alert that can cancel it.
     var pendingAction: String?
     /// Downloads waiting for an answer in the Download File sheet, oldest first.

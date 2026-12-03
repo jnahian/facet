@@ -187,6 +187,9 @@ struct DownloadItem: Decodable, Identifiable, Sendable {
     let status: Status
     let error: String?
     let category: String
+    let description: String
+    /// "sha256:…", checked when the download finishes.
+    let checksum: String?
     let queueId: String?
     /// Order inside its queue.
     let position: Int64

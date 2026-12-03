@@ -114,6 +114,9 @@ struct MainView: View {
             }
             .glassButtons()
         }
+        .sheet(item: $store.editingItem) { item in
+            PropertiesSheet(item: item).glassButtons()
+        }
         .alert("Facet", isPresented: Binding(get: { store.error != nil }, set: { _ in store.error = nil })) {
             Button("OK") {}
         } message: {
@@ -255,6 +258,7 @@ struct MainView: View {
                     }
                 }
                 Button("Details") { openWindow(id: "details", value: first.id) }
+                Button("Properties…") { store.editingItem = first }
                 Button("Copy Address") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(items.map(\.url).joined(separator: "\n"), forType: .string)
