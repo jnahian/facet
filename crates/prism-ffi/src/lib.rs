@@ -1,0 +1,293 @@
+//! C interface of the Prism core for the native macOS app (`mac/`).
+//!
+//! The same shape as the Tauri shell's `invoke` + `core` event: a command is a name with JSON
+//! arguments and a JSON answer, and every [`CoreEvent`] reaches the app as JSON. Commands are
+//! added here as the Swift UI grows to need them (`app/src-tauri/src/commands.rs` is the list).
+
+use prism_core::events::{CaptureSource, CoreEvent, SniffedStream};
+use prism_core::manager::{CaptureDecision, Core, CoreOptions, NewItem, StartMode, VideoDecision};
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use std::ffi::{CStr, CString, c_char};
+use std::sync::OnceLock;
+use tokio::sync::broadcast::error::RecvError;
+
+struct App {
+    rt: tokio::runtime::Runtime,
+    core: Core,
+}
+
+static APP: OnceLock<App> = OnceLock::new();
+
+/// JSON never holds a raw NUL, so this cannot fail for serialized values.
+fn c_string(s: String) -> *mut c_char {
+    CString::new(s).unwrap_or_default().into_raw()
+}
+
+/// Start the core and send its events to `on_event` (JSON, valid only during the call, on a
+/// runtime thread). Returns null, or an error message to free with [`prism_free`].
+#[unsafe(no_mangle)]
+pub extern "C" fn prism_start(on_event: extern "C" fn(*const c_char)) -> *mut c_char {
+    if APP.get().is_some() {
+        return std::ptr::null_mut();
+    }
+    let rt = match tokio::runtime::Runtime::new() {
+        Ok(rt) => rt,
+        Err(e) => return c_string(e.to_string()),
+    };
+    let core = match rt.block_on(Core::start(CoreOptions::default())) {
+        Ok(core) => core,
+        Err(e) => return c_string(format!("{e:#}")),
+    };
+    {
+        let _rt = rt.enter();
+        core.arm_wake_timers();
+    }
+    let mut rx = core.subscribe();
+    let c = core.clone();
+    rt.spawn(async move {
+        loop {
+            let event = match rx.recv().await {
+                Ok(e) => e,
+                // The app missed events: it gets the whole list again.
+                Err(RecvError::Lagged(_)) => CoreEvent::ItemsAdded(c.bootstrap().items),
+                Err(RecvError::Closed) => break,
+            };
+            if let Ok(s) = serde_json::to_string(&event) {
+                let s = CString::new(s).unwrap_or_default();
+                on_event(s.as_ptr());
+            }
+        }
+    });
+    let _ = APP.set(App { rt, core });
+    std::ptr::null_mut()
+}
+
+/// Run a command. Blocks until it is done, so not for the main thread. Returns
+/// `{"ok": value}` or `{"err": "message"}`, to free with [`prism_free`].
+///
+/// # Safety
+/// `cmd` and `args` are NUL-terminated UTF-8 strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_invoke(cmd: *const c_char, args: *const c_char) -> *mut c_char {
+    let cmd = unsafe { CStr::from_ptr(cmd) }.to_string_lossy();
+    let args = unsafe { CStr::from_ptr(args) }.to_string_lossy();
+    let result = match (APP.get(), serde_json::from_str::<Value>(&args)) {
+        (None, _) => Err("Prism is not running".to_string()),
+        (_, Err(e)) => Err(e.to_string()),
+        (Some(app), Ok(args)) => invoke(app, &cmd, &args),
+    };
+    c_string(
+        match result {
+            Ok(v) => json!({ "ok": v }),
+            Err(e) => json!({ "err": e }),
+        }
+        .to_string(),
+    )
+}
+
+/// # Safety
+/// `s` came from [`prism_start`] or [`prism_invoke`] and is freed once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn prism_free(s: *mut c_char) {
+    if !s.is_null() {
+        drop(unsafe { CString::from_raw(s) });
+    }
+}
+
+/// Stop the downloads and save their state, before the app exits.
+#[unsafe(no_mangle)]
+pub extern "C" fn prism_shutdown() {
+    let Some(app) = APP.get() else { return };
+    app.rt.block_on(async {
+        // "Continue downloads when Prism starts": remember what is running.
+        if app.core.settings().downloads.continue_on_start {
+            app.core.shutdown_for_restart().await;
+        } else {
+            app.core.shutdown().await;
+        }
+    });
+}
+
+fn arg<T: DeserializeOwned>(args: &Value, key: &str) -> Result<T, String> {
+    serde_json::from_value(args[key].clone()).map_err(|e| format!("{key}: {e}"))
+}
+
+fn ok<T: serde::Serialize>(v: T) -> Result<Value, String> {
+    serde_json::to_value(v).map_err(|e| e.to_string())
+}
+
+fn invoke(app: &App, cmd: &str, a: &Value) -> Result<Value, String> {
+    let core = &app.core;
+    let err = |e: anyhow::Error| format!("{e:#}");
+    let _rt = app.rt.enter();
+    match cmd {
+        "bootstrap" => ok(core.bootstrap()),
+        // Opens the "Download File" dialog for an address typed or pasted by the user.
+        "add_url" => {
+            let url = arg::<String>(a, "url")?.trim().to_string();
+            if url.is_empty() {
+                return Err("Enter an address".into());
+            }
+            if !(url.contains("://") || url.starts_with("magnet:")) {
+                return Err(
+                    "The address must start with http://, https://, ftp:// or magnet:".into(),
+                );
+            }
+            let n = NewItem {
+                url,
+                ..Default::default()
+            };
+            ok(core.capture(n, CaptureSource::Manual))
+        }
+        "confirm_capture" => {
+            let decision: CaptureDecision = arg(a, "decision")?;
+            ok(core.confirm_capture(decision).map_err(err)?)
+        }
+        "cancel_capture" => ok(core.cancel_capture(&arg::<String>(a, "id")?)),
+        // Formats of a video page; yt-dlp is downloaded first if there is none (`toolsProgress`).
+        "probe_video" => ok(app
+            .rt
+            .block_on(core.probe_video_for_window(&arg::<String>(a, "url")?))
+            .map_err(err)?),
+        "confirm_video" => {
+            let decision: VideoDecision = arg(a, "decision")?;
+            ok(core.confirm_video(decision).map_err(err)?.len())
+        }
+        "cancel_video" => ok(core.cancel_video(&arg::<String>(a, "id")?)),
+        "video_file_exists" => ok(core.video_file_exists(
+            arg(a, "saveDir")?,
+            &arg::<String>(a, "fileName")?,
+            arg(a, "audio")?,
+        )),
+        "add_stream" => {
+            let stream: SniffedStream = arg(a, "stream")?;
+            ok(core
+                .add_stream(stream, arg(a, "pageUrl")?, arg(a, "title")?, StartMode::Now)
+                .map_err(err)?)
+        }
+        "start_items" => ok(core.start_items(&arg::<Vec<String>>(a, "ids")?)),
+        "pause_items" => ok(core.pause_items(&arg::<Vec<String>>(a, "ids")?)),
+        "pause_all" => ok(core.pause_all()),
+        "resume_all" => ok(core.resume_all()),
+        "delete_items" => ok(app
+            .rt
+            .block_on(core.delete_items(
+                &arg::<Vec<String>>(a, "ids")?,
+                arg(a, "deleteFiles")?,
+                arg(a, "permanent")?,
+            ))
+            .map_err(err)?),
+        "restore_items" => ok(core.restore_items(&arg::<Vec<String>>(a, "ids")?)),
+        "empty_trash" => ok(app.rt.block_on(core.empty_trash()).map_err(err)?),
+        "update_settings" => ok(core.update_settings(&a["patch"]).map_err(err)?),
+        "upsert_queue" => {
+            let queues = core.upsert_queue(arg(a, "queue")?).map_err(err)?;
+            core.arm_wake_timers();
+            ok(queues)
+        }
+        "delete_queue" => ok(core.delete_queue(&arg::<String>(a, "id")?).map_err(err)?),
+        "start_queue" => ok(core.start_queue(&arg::<String>(a, "id")?)),
+        "stop_queue" => ok(core.stop_queue(&arg::<String>(a, "id")?)),
+        "assign_to_queue" => {
+            ok(core.assign_to_queue(&arg::<Vec<String>>(a, "ids")?, arg(a, "queueId")?))
+        }
+        "move_in_queue" => ok(core.move_in_queue(&arg::<Vec<String>>(a, "ids")?, arg(a, "delta")?)),
+        "cancel_post_action" => ok(core.cancel_post_action()),
+        // Points the browsers' native messaging at the host shipped next to the app binary.
+        "register_integration" => {
+            let host = std::env::current_exe()
+                .map_err(|e| e.to_string())?
+                .with_file_name(prism_native_host::HOST_BINARY_NAME);
+            if !host.exists() {
+                return Err(format!("Native host not found at {}", host.display()));
+            }
+            let options = prism_native_host::registration::RegisterOptions::new(&host);
+            ok(prism_native_host::registration::register(&options).map_err(|e| e.to_string())?)
+        }
+        "remove_completed" => ok(app.rt.block_on(core.remove_completed()).map_err(err)?),
+        _ => Err(format!("unknown command: {cmd}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    extern "C" fn ignore(_: *const c_char) {}
+
+    fn call(cmd: &str, args: Value) -> Value {
+        let cmd = CString::new(cmd).unwrap();
+        let args = CString::new(args.to_string()).unwrap();
+        let raw = unsafe { prism_invoke(cmd.as_ptr(), args.as_ptr()) };
+        let reply = serde_json::from_str(unsafe { CStr::from_ptr(raw) }.to_str().unwrap()).unwrap();
+        unsafe { prism_free(raw) };
+        reply
+    }
+
+    /// The arguments as the Mac app sends them.
+    #[test]
+    fn commands() {
+        let dir = tempfile::tempdir().unwrap();
+        unsafe { std::env::set_var(prism_core::paths::DATA_DIR_ENV, dir.path()) };
+        assert!(prism_start(ignore).is_null());
+
+        let queues = call(
+            "upsert_queue",
+            json!({"queue": {
+                "id": "", "name": "Night", "maxConcurrent": 2, "speedLimit": 0, "position": 0,
+                "builtin": false, "running": false,
+                "schedule": {"enabled": true, "startTime": "22:00", "days": [1, 2],
+                    "retryFailed": false, "onComplete": {"type": "sleep"}, "wake": false},
+            }}),
+        );
+        let night = queues["ok"]
+            .as_array()
+            .and_then(|q| q.iter().find(|q| q["name"] == "Night"))
+            .unwrap_or_else(|| panic!("{queues}"))
+            .clone();
+        assert_eq!(night["schedule"]["onComplete"]["type"], "sleep");
+        let id = night["id"].as_str().unwrap();
+
+        for (cmd, args) in [
+            ("assign_to_queue", json!({"ids": ["none"], "queueId": id})),
+            ("assign_to_queue", json!({"ids": ["none"], "queueId": null})),
+            ("move_in_queue", json!({"ids": ["none"], "delta": -1})),
+            ("start_queue", json!({"id": id})),
+            ("stop_queue", json!({"id": id})),
+            ("cancel_post_action", json!({})),
+        ] {
+            assert_eq!(call(cmd, args.clone()), json!({"ok": null}), "{cmd} {args}");
+        }
+
+        let settings = call("update_settings", json!({"patch": {"downloads": {"maxSimultaneous": 2}}}));
+        assert_eq!(settings["ok"]["downloads"]["maxSimultaneous"], 2);
+        assert_eq!(settings["ok"]["downloads"]["defaultConnections"], 8);
+
+        // A video page typed in opens the video window instead of the file dialog.
+        let page = "https://www.youtube.com/watch?v=aqz-KE-bpKQ";
+        let video = call("add_url", json!({"url": page}));
+        assert_eq!(video["ok"]["kind"], "video", "{video}");
+        let exists = call("video_file_exists", json!({"saveDir": dir.path(), "fileName": "a.mp4", "audio": false}));
+        assert_eq!(exists, json!({"ok": false}));
+        let added = call(
+            "confirm_video",
+            json!({"decision": {
+                "captureId": video["ok"]["id"], "pageUrl": page, "title": "Bunny",
+                "choice": {"id": "v720", "kind": "video", "label": "720p", "subLabel": "", "hdr": false,
+                    "container": "mp4", "accelerable": false, "height": 720},
+                "options": {"container": "mp4", "audioFormat": "mp3", "embedSubtitles": false,
+                    "subLangs": ["en.*"], "sponsorblock": {"mode": "off", "categories": []}},
+                "saveDir": dir.path(), "entries": [], "oneAtATime": false,
+                "section": {"start": 5, "end": 20}, "fileName": "Bunny part",
+                "mode": {"type": "later"},
+            }}),
+        );
+        assert_eq!(added, json!({"ok": 1}));
+        assert_eq!(call("cancel_video", json!({"id": "none"})), json!({"ok": null}));
+
+        let left = call("delete_queue", json!({"id": id}));
+        assert!(left["ok"].as_array().unwrap().iter().all(|q| q["name"] != "Night"), "{left}");
+        assert!(call("nonsense", json!({}))["err"].is_string());
+    }
+}

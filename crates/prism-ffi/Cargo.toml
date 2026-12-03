@@ -1,0 +1,22 @@
+[package]
+name = "prism-ffi"
+description = "C interface of the Prism core for the native macOS app (mac/)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+prism-core = { workspace = true }
+prism-native-host = { path = "../prism-native-host", default-features = false }
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+anyhow = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

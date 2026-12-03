@@ -1,0 +1,181 @@
+import AppKit
+import Observation
+import UserNotifications
+
+enum Filter: Hashable {
+    case all, unfinished, finished, trash
+    case category(String)
+    case queue(String)
+}
+
+@MainActor @Observable
+final class Store {
+    static let shared = Store()
+
+    var items: [String: DownloadItem] = [:]
+    var progress: [String: Progress] = [:]
+    var categories: [Category] = []
+    var queues: [Queue] = []
+    var settings = JSONValue.null
+    /// The queue in the editor sheet (a new one has no id yet).
+    var editingQueue: Queue?
+    /// What a finished queue is about to do to the Mac, for the alert that can cancel it.
+    var pendingAction: String?
+    /// Downloads waiting for an answer in the Download File sheet, oldest first.
+    var captures: [CaptureInfo] = []
+    /// Video pages waiting for a quality in the Download Video sheet, oldest first.
+    var videos: [VideoCapture] = []
+    /// The tool the core is downloading for the video sheet.
+    var fetchingTool: ToolProgress?
+    var showAddURL = false
+    var error: String?
+    /// Opens the main window and brings Facet forward (set by the menu bar icon).
+    @ObservationIgnored var showMain: () -> Void = {}
+    @ObservationIgnored private var sound: NSSound?
+    /// When the current burst of "Download complete" / "Download failed" notifications began,
+    /// and how many it has: at most three in ten seconds, as hundreds of files can finish at once.
+    private var burst = (since: Date.distantPast, count: 0)
+
+    var isDownloading: Bool {
+        items.values.contains { (progress[$0.id]?.status ?? $0.status).isActive }
+    }
+
+    func start() {
+        #if DEBUG
+        // Debug builds keep their list apart from the real one.
+        let dir = URL.applicationSupportDirectory.appendingPathComponent("Facet-Dev").path
+        setenv("PRISM_DATA_DIR", dir, 1)
+        #endif
+        do {
+            try Core.start { [self] event in apply(event) }
+        } catch {
+            self.error = "Facet failed to start: \(error.localizedDescription)"
+            return
+        }
+        run {
+            let boot = try await Core.invoke("bootstrap", returning: Bootstrap.self)
+            self.categories = boot.categories
+            self.queues = boot.queues
+            self.settings = boot.settings
+            self.upsert(boot.items)
+        }
+        #if !DEBUG
+        // Self-heal browser integration on every start (cheap, idempotent).
+        invoke("register_integration")
+        #endif
+    }
+
+    /// Runs a core command and shows its error, if any.
+    func run(_ work: @escaping @MainActor () async throws -> Void) {
+        Task {
+            do { try await work() } catch { self.error = error.localizedDescription }
+        }
+    }
+
+    func invoke(_ command: String, _ args: [String: Any] = [:]) {
+        run { try await Core.invoke(command, args) }
+    }
+
+    func addCapture(_ info: CaptureInfo) {
+        if let i = captures.firstIndex(where: { $0.id == info.id }) {
+            captures[i] = info
+        } else {
+            captures.append(info)
+        }
+    }
+
+    private func upsert(_ list: [DownloadItem]) {
+        for item in list {
+            items[item.id] = item
+            // Live progress belongs to a running download only.
+            if !item.status.isActive { progress[item.id] = nil }
+        }
+    }
+
+    /// Plays the sound for "complete", "failed" or "queue": the user's own file, or one of the
+    /// app's. The core only asks for sounds that are switched on.
+    func play(_ kind: String, completeSound: String? = nil) {
+        let sounds = settings["sounds"]
+        let chosen = completeSound ?? sounds["completeSound"].string ?? "classic"
+        let own = switch kind {
+        case "failed": sounds["customFailed"].string
+        case "queue": sounds["customQueue"].string
+        default: chosen == "custom" ? sounds["customComplete"].string : nil
+        }
+        let url: URL? = if let own, !own.isEmpty {
+            URL(fileURLWithPath: own)
+        } else {
+            Bundle.main.url(
+                forResource: kind == "complete" && chosen != "classic" && chosen != "custom" ? "complete-\(chosen)" : kind,
+                withExtension: "wav", subdirectory: "sounds")
+        }
+        guard let url, let sound = NSSound(contentsOf: url, byReference: true) else { return }
+        sound.volume = Float(sounds["volume"].number ?? 1)
+        sound.play()
+        self.sound = sound
+    }
+
+    /// Changes one setting; the core answers with all of them.
+    func set(_ section: String, _ key: String, _ value: Any) {
+        run {
+            self.settings = try await Core.invoke(
+                "update_settings", ["patch": [section: [key: value]]], returning: JSONValue.self)
+        }
+    }
+
+    private func notifyFinished(_ title: String, _ body: String) {
+        if Date.now.timeIntervalSince(burst.since) > 10 { burst = (.now, 0) }
+        burst.count += 1
+        if burst.count <= 3 { notify(title, body) }
+    }
+
+    private func notify(_ title: String, _ body: String) {
+        guard settings["general"]["notifications"].bool ?? true else { return }
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, _ in
+            guard granted else { return }
+            let content = UNMutableNotificationContent()
+            content.title = title
+            content.body = body
+            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+        }
+    }
+
+    private func apply(_ event: CoreEvent) {
+        switch event {
+        case .items(let list): upsert(list)
+        case .itemsRemoved(let ids):
+            for id in ids {
+                items[id] = nil
+                progress[id] = nil
+            }
+        case .progress(let list):
+            for p in list where items[p.id] != nil { progress[p.id] = p }
+        case .categories(let list): categories = list
+        case .capture(let info):
+            addCapture(info)
+            showMain()
+        case .video(let video):
+            videos.append(video)
+            showMain()
+        case .toolsProgress(let p):
+            fetchingTool = p.total.map { p.downloaded >= $0 } == true ? nil : p
+        case .settings(let settings): self.settings = settings
+        case .queues(let list): queues = list
+        case .playSound(let kind): play(kind)
+        case .postAction(let action, let seconds):
+            let what = ["sleep": "go to sleep", "hibernate": "go to sleep", "shutdown": "shut down", "lock": "lock"][action] ?? action
+            pendingAction = "The queue has finished. This Mac will \(what) in \(seconds) seconds."
+            showMain()
+        case .exit: NSApp.terminate(nil)
+        case .completed(let item):
+            upsert([item])
+            notifyFinished("Download complete", item.fileName)
+        case .failed(let item):
+            upsert([item])
+            notifyFinished("Download failed", [item.fileName, item.error].compactMap { $0 }.joined(separator: "\n"))
+        case .notify(let title, let body): notify(title, body)
+        case .showMain: showMain()
+        case .other: break
+        }
+    }
+}

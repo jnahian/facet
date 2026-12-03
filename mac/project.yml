@@ -1,0 +1,45 @@
+# Facet, the native macOS app: SwiftUI over the Rust core (crates/prism-ffi).
+# `xcodegen` in this folder writes Facet.xcodeproj; the build runs cargo itself.
+name: Facet
+options:
+  deploymentTarget:
+    macOS: "14.0"
+targets:
+  Facet:
+    type: application
+    platform: macOS
+    sources:
+      - Facet
+      - path: ../app/public/sounds
+        type: folder
+        buildPhase: resources
+    info:
+      path: Facet/Info.plist
+      properties:
+        CFBundleDisplayName: Facet
+        CFBundleIconFile: Facet
+        CFBundleShortVersionString: "1.3.0"
+        LSApplicationCategoryType: public.app-category.utilities
+    preBuildScripts:
+      - name: Build Rust core
+        basedOnDependencyAnalysis: false
+        script: |
+          export PATH="$HOME/.cargo/bin:/opt/homebrew/opt/rustup/bin:/opt/homebrew/bin:$PATH"
+          cd "$SRCROOT/.." && cargo build --release -p prism-ffi -p prism-native-host
+    postBuildScripts:
+      # The browsers start it; it finds the app as `prism` next to itself.
+      - name: Copy native messaging host
+        basedOnDependencyAnalysis: false
+        script: cp "$SRCROOT/../target/release/prism-native-host" "$BUILT_PRODUCTS_DIR/$EXECUTABLE_FOLDER_PATH/"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.facet.mac
+        EXECUTABLE_NAME: prism
+        SWIFT_VERSION: "6.0"
+        SWIFT_OBJC_BRIDGING_HEADER: Facet/Bridge.h
+        LIBRARY_SEARCH_PATHS: $(SRCROOT)/../target/release
+        OTHER_LDFLAGS: -lprism_ffi -liconv -framework Security -framework SystemConfiguration -framework CoreGraphics
+        ARCHS: arm64
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        CODE_SIGN_IDENTITY: "-"
+        DEAD_CODE_STRIPPING: YES

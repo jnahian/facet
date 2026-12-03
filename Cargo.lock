@@ -4836,6 +4836,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "prism-ffi"
+version = "1.3.0"
+dependencies = [
+ "anyhow",
+ "prism-core",
+ "prism-native-host",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "prism-native-host"
 version = "1.3.0"
 dependencies = [

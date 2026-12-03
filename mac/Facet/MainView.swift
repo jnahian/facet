@@ -1,0 +1,303 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// A download as the list shows it: the saved item with its live progress, if it is running.
+struct Row: Identifiable {
+    let item: DownloadItem
+    let progress: Progress?
+
+    var id: String { item.id }
+    var name: String { item.fileName }
+    var added: Int64 { item.addedAt }
+    var position: Int64 { item.position }
+    var status: Status { progress?.status ?? item.status }
+    var size: Int64 { progress?.size ?? item.size ?? -1 }
+    var speed: Int64 { progress?.speed ?? 0 }
+    var eta: Int64 { progress?.etaSecs ?? .max }
+    var fraction: Double {
+        if status == .completed { return 1 }
+        if let share = progress?.fraction { return share }
+        return size > 0 ? Double(progress?.downloaded ?? item.downloaded) / Double(size) : 0
+    }
+}
+
+struct MainView: View {
+    private var store = Store.shared
+    @State private var filter: Filter? = .all
+    @State private var selection = Set<String>()
+    @State private var search = ""
+    @State private var sortOrder = [KeyPathComparator(\Row.added, order: .reverse)]
+
+    private var rows: [Row] {
+        let filter = filter ?? .all
+        let query = search.lowercased()
+        return store.items.values
+            .filter { item in
+                guard item.trashed == (filter == .trash) else { return false }
+                switch filter {
+                case .all, .trash: break
+                case .unfinished: if item.status == .completed { return false }
+                case .finished: if item.status != .completed { return false }
+                case .category(let id): if item.category != id { return false }
+                case .queue(let id): if item.queueId != id { return false }
+                }
+                return query.isEmpty || item.fileName.lowercased().contains(query)
+                    || item.url.lowercased().contains(query)
+            }
+            .map { Row(item: $0, progress: store.progress[$0.id]) }
+            .sorted(using: sortOrder)
+    }
+
+    var body: some View {
+        @Bindable var store = store
+        NavigationSplitView {
+            List(selection: $filter) {
+                Label("All Downloads", systemImage: "arrow.down.circle").tag(Filter.all)
+                Label("Unfinished", systemImage: "circle.dotted").tag(Filter.unfinished)
+                Label("Finished", systemImage: "checkmark.circle").tag(Filter.finished)
+                Section("Categories") {
+                    ForEach(store.categories) { category in
+                        Label(category.name, systemImage: "folder").tag(Filter.category(category.id))
+                    }
+                }
+                Section {
+                    ForEach(store.queues) { queue in
+                        Label(queue.name, systemImage: queue.running ? "play.circle.fill" : "list.bullet")
+                            .tag(Filter.queue(queue.id))
+                            .contextMenu { queueMenu(queue) }
+                    }
+                } header: {
+                    HStack {
+                        Text("Queues")
+                        Spacer()
+                        Button("New Queue", systemImage: "plus") { store.editingQueue = Queue() }
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(.plain)
+                    }
+                }
+                Section {
+                    Label("Trash", systemImage: "trash").tag(Filter.trash)
+                }
+            }
+            // A queue lists its downloads in the order it will run them.
+            .onChange(of: filter) { old, new in
+                let (was, now) = (isQueue(old), isQueue(new))
+                if now, !was { sortOrder = [KeyPathComparator(\Row.position)] }
+                if was, !now { sortOrder = [KeyPathComparator(\Row.added, order: .reverse)] }
+            }
+            .sheet(item: $store.editingQueue) { queue in
+                QueueEditor(queue: queue)
+            }
+            .navigationSplitViewColumnWidth(min: 170, ideal: 200)
+        } detail: {
+            table
+        }
+        .searchable(text: $search)
+        .toolbar { toolbar }
+        .sheet(isPresented: Binding(
+            get: { store.showAddURL || !store.captures.isEmpty || !store.videos.isEmpty },
+            set: { if !$0 { store.showAddURL = false } }
+        )) {
+            if let capture = store.captures.first {
+                CaptureSheet(info: capture).id(capture.id)
+            } else if let video = store.videos.first {
+                VideoSheet(capture: video).id(video.id)
+            } else {
+                AddURLSheet()
+            }
+        }
+        .alert("Facet", isPresented: Binding(get: { store.error != nil }, set: { _ in store.error = nil })) {
+            Button("OK") {}
+        } message: {
+            Text(store.error ?? "")
+        }
+        .alert("Queue Finished", isPresented: Binding(get: { store.pendingAction != nil }, set: { _ in store.pendingAction = nil })) {
+            Button("Cancel", role: .cancel) { store.invoke("cancel_post_action") }
+            Button("OK") {}
+        } message: {
+            Text(store.pendingAction ?? "")
+        }
+        .frame(minWidth: 760, minHeight: 400)
+    }
+
+    private var table: some View {
+        let rows = rows
+        return Table(rows, selection: $selection, sortOrder: $sortOrder) {
+            TableColumn("Name", value: \.name) { row in
+                Label {
+                    Text(row.name).lineLimit(1).truncationMode(.middle)
+                } icon: {
+                    Image(nsImage: NSWorkspace.shared.icon(
+                        for: UTType(filenameExtension: (row.name as NSString).pathExtension) ?? .data))
+                        .resizable().frame(width: 18, height: 18)
+                }
+            }
+            .width(min: 160, ideal: 240)
+            TableColumn("Size", value: \.size) { row in
+                Text(row.size >= 0 ? bytes(row.size) : "—").monospacedDigit()
+            }
+            .width(80)
+            TableColumn("Status", value: \.fraction) { row in
+                StatusCell(row: row)
+            }
+            .width(min: 140, ideal: 160)
+            TableColumn("Speed", value: \.speed) { row in
+                Text(row.speed > 0 ? bytes(row.speed) + "/s" : "").monospacedDigit()
+            }
+            .width(90)
+            TableColumn("Time Left", value: \.eta) { row in
+                Text(row.status.isActive && row.eta != .max
+                    ? Duration.seconds(row.eta).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .narrow))
+                    : "")
+                    .monospacedDigit()
+            }
+            .width(80)
+            TableColumn("Added", value: \.added) { row in
+                Text(Date(timeIntervalSince1970: Double(row.added) / 1000), format: .dateTime.month().day().hour().minute())
+                    .foregroundStyle(.secondary)
+            }
+            .width(110)
+        }
+        .contextMenu(forSelectionType: String.self) { ids in
+            menu(for: ids)
+        } primaryAction: { ids in
+            ids.compactMap { store.items[$0] }.filter { $0.status == .completed }
+                .forEach { NSWorkspace.shared.open($0.fileURL) }
+        }
+        .overlay {
+            if rows.isEmpty {
+                ContentUnavailableView(
+                    search.isEmpty ? "No Downloads" : "No Results", systemImage: "arrow.down.circle",
+                    description: Text(search.isEmpty && filter == .all ? "Press ⌘N to add an address." : ""))
+            }
+        }
+        .navigationTitle("Facet")
+    }
+
+    private func isQueue(_ filter: Filter?) -> Bool {
+        if case .queue = filter { true } else { false }
+    }
+
+    @ViewBuilder private func queueMenu(_ queue: Queue) -> some View {
+        if queue.running {
+            Button("Stop Queue") { store.invoke("stop_queue", ["id": queue.id]) }
+        } else {
+            Button("Start Queue") { store.invoke("start_queue", ["id": queue.id]) }
+        }
+        Button("Edit…") { store.editingQueue = queue }
+        if !queue.builtin {
+            Divider()
+            Button("Delete Queue") {
+                store.run {
+                    store.queues = try await Core.invoke("delete_queue", ["id": queue.id], returning: [Queue].self)
+                }
+                if filter == .queue(queue.id) { filter = .all }
+            }
+        }
+    }
+
+    private func selected(_ ids: Set<String>) -> [DownloadItem] {
+        ids.compactMap { store.items[$0] }
+    }
+
+    private func status(_ item: DownloadItem) -> Status {
+        store.progress[item.id]?.status ?? item.status
+    }
+
+    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        let items = selected(selection)
+        ToolbarItemGroup {
+            Button("New Download", systemImage: "plus") { store.showAddURL = true }
+            Button("Resume", systemImage: "play.fill") { store.invoke("start_items", ["ids": Array(selection)]) }
+                .disabled(!items.contains { status($0).canResume && !$0.trashed })
+            Button("Pause", systemImage: "pause.fill") { store.invoke("pause_items", ["ids": Array(selection)]) }
+                .disabled(!items.contains { status($0).canPause })
+            Button("Delete", systemImage: "trash") { delete(selection) }
+                .disabled(items.isEmpty)
+                .keyboardShortcut(.delete, modifiers: [])
+        }
+    }
+
+    @ViewBuilder private func menu(for ids: Set<String>) -> some View {
+        let items = selected(ids)
+        if let first = items.first {
+            if filter == .trash {
+                Button("Put Back") { store.invoke("restore_items", ["ids": Array(ids)]) }
+                Button("Delete from List") { delete(ids) }
+                Divider()
+                Button("Empty Trash") { store.invoke("empty_trash") }
+            } else {
+                if items.contains(where: { status($0).canResume }) {
+                    Button("Resume") { store.invoke("start_items", ["ids": Array(ids)]) }
+                }
+                if items.contains(where: { status($0).canPause }) {
+                    Button("Pause") { store.invoke("pause_items", ["ids": Array(ids)]) }
+                }
+                if first.status == .completed {
+                    Button("Open") { NSWorkspace.shared.open(first.fileURL) }
+                    Button("Show in Finder") {
+                        NSWorkspace.shared.activateFileViewerSelecting(
+                            items.filter { $0.status == .completed }.map(\.fileURL))
+                    }
+                }
+                Button("Copy Address") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(items.map(\.url).joined(separator: "\n"), forType: .string)
+                }
+                Menu("Add to Queue") {
+                    ForEach(store.queues) { queue in
+                        Button(queue.name) { store.invoke("assign_to_queue", ["ids": Array(ids), "queueId": queue.id]) }
+                    }
+                }
+                if items.contains(where: { $0.queueId != nil }) {
+                    Button("Remove from Queue") { store.invoke("assign_to_queue", ["ids": Array(ids), "queueId": NSNull()]) }
+                }
+                if isQueue(filter) {
+                    Button("Move Up") { store.invoke("move_in_queue", ["ids": Array(ids), "delta": -1]) }
+                    Button("Move Down") { store.invoke("move_in_queue", ["ids": Array(ids), "delta": 1]) }
+                }
+                Divider()
+                Button("Move to Trash") { delete(ids) }
+            }
+        } else if filter == .trash {
+            Button("Empty Trash") { store.invoke("empty_trash") }
+        } else {
+            Button("Resume All") { store.invoke("resume_all") }
+            Button("Pause All") { store.invoke("pause_all") }
+            Button("Remove Completed") { store.invoke("remove_completed") }
+        }
+    }
+
+    /// To the list's trash; from the trash, off the list for good. The files stay on disk.
+    private func delete(_ ids: Set<String>) {
+        store.invoke("delete_items", ["ids": Array(ids), "deleteFiles": false, "permanent": filter == .trash])
+        selection.subtract(ids)
+    }
+}
+
+private struct StatusCell: View {
+    let row: Row
+
+    var body: some View {
+        switch row.status {
+        case .completed:
+            Text("Completed").foregroundStyle(.secondary)
+        case .failed:
+            Text(row.item.error ?? "Failed").foregroundStyle(.red).lineLimit(1).help(row.item.error ?? "")
+        default:
+            HStack(spacing: 8) {
+                ProgressView(value: min(max(row.fraction, 0), 1)).frame(width: 70)
+                Text(row.status.isActive && row.fraction > 0
+                    ? row.fraction.formatted(.percent.precision(.fractionLength(0)))
+                    : row.status.label)
+                    .monospacedDigit().lineLimit(1)
+            }
+            // "Retrying in 4 s", "Muxing", ...
+            .help(row.progress?.detail ?? "")
+        }
+    }
+}
+
+func bytes(_ count: Int64) -> String {
+    count.formatted(.byteCount(style: .file))
+}

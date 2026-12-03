@@ -1,0 +1,103 @@
+import SwiftUI
+import UserNotifications
+
+@main
+struct FacetApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    private var store = Store.shared
+
+    var body: some Scene {
+        Window("Facet", id: "main") {
+            MainView()
+        }
+        .defaultSize(width: 1000, height: 600)
+        .commands {
+            CommandGroup(replacing: .newItem) {
+                Button("New Download…") { store.showAddURL = true }
+                    .keyboardShortcut("n")
+                Button("New Queue…") {
+                    store.showMain()
+                    store.editingQueue = Queue()
+                }
+            }
+        }
+        Settings {
+            SettingsView()
+        }
+        MenuBarExtra {
+            MenuBarMenu()
+        } label: {
+            MenuBarLabel()
+        }
+    }
+}
+
+private func menuBarIcon(_ name: String) -> NSImage {
+    let image = Bundle.main.image(forResource: name) ?? NSImage()
+    image.size = NSSize(width: 18, height: 18)
+    image.isTemplate = true
+    return image
+}
+
+/// The menu bar icon. It is there for as long as Facet runs, so it is also what opens the main
+/// window for the store (a download from the browser arrives with the window closed).
+private struct MenuBarLabel: View {
+    @Environment(\.openWindow) private var openWindow
+    private var store = Store.shared
+
+    var body: some View {
+        Image(nsImage: menuBarIcon(store.isDownloading ? "menubar-downloading" : "menubar-idle"))
+            .onAppear {
+                store.showMain = {
+                    openWindow(id: "main")
+                    NSApp.activate()
+                    // macOS may refuse to activate an app the user is not in (a download sent
+                    // from the browser): the window still comes to the front.
+                    DispatchQueue.main.async {
+                        NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true }?
+                            .orderFrontRegardless()
+                    }
+                }
+            }
+    }
+}
+
+private struct MenuBarMenu: View {
+    private var store = Store.shared
+
+    var body: some View {
+        Button("Open Facet") { store.showMain() }
+        Button("New Download…") {
+            store.showMain()
+            store.showAddURL = true
+        }
+        Divider()
+        Button("Resume All") { store.invoke("resume_all") }
+        Button("Pause All") { store.invoke("pause_all") }
+        Divider()
+        Button("Quit Facet") { NSApp.terminate(nil) }
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        UNUserNotificationCenter.current().delegate = self
+        Store.shared.start()
+    }
+
+    // Downloads go on with the window closed, unless "Keep running in the menu bar" is off.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        !(Store.shared.settings["general"]["closeToTray"].bool ?? true)
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        prism_shutdown()
+    }
+
+    // Notifications show with Facet in front too.
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter, willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        [.banner, .sound]
+    }
+}
