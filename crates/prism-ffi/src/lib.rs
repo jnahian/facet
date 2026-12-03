@@ -258,6 +258,8 @@ fn invoke(app: &App, cmd: &str, a: &Value) -> Result<Value, String> {
             ok(prism_native_host::registration::register(&options).map_err(|e| e.to_string())?)
         }
         "remove_completed" => ok(app.rt.block_on(core.remove_completed()).map_err(err)?),
+        "statistics" => ok(core.statistics().map_err(err)?),
+        "clear_statistics" => ok(core.clear_statistics().map_err(err)?),
         _ => Err(format!("unknown command: {cmd}")),
     }
 }
@@ -380,6 +382,9 @@ mod tests {
                 "onlyFiles": null, "saveDir": null, "category": null, "mode": {"type": "later"}}),
         );
         assert_eq!(file["ok"]["category"], "other", "{file}");
+
+        assert_eq!(call("clear_statistics", json!({})), json!({"ok": null}));
+        assert_eq!(call("statistics", json!({}))["ok"]["total"]["files"], 0);
 
         let left = call("delete_queue", json!({"id": id}));
         assert!(left["ok"].as_array().unwrap().iter().all(|q| q["name"] != "Night"), "{left}");

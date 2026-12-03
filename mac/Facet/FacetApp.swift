@@ -34,6 +34,11 @@ struct FacetApp: App {
             if let id { DetailsView(id: id) }
         }
         .defaultSize(width: 640, height: 600)
+        // The system lists it in the Window menu.
+        Window("Statistics", id: "statistics") {
+            StatisticsView().glassButtons()
+        }
+        .defaultSize(width: 520, height: 700)
         Settings {
             SettingsView().glassButtons()
         }
