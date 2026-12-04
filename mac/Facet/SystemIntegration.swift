@@ -93,6 +93,9 @@ extension Store {
         Binding {
             !(self.settings["general"]["hideTrayIcon"].bool ?? false)
         } set: { shown in
+            // The menu bar item sets this on every update, not only when it changes: saving each
+            // time redraws it, which sets it again, and Facet never rests.
+            guard shown != self.menuBarItem.wrappedValue else { return }
             self.set("general", "hideTrayIcon", !shown)
             // The menu that opened the window is gone: Facet is not left with nothing to click.
             if !shown, !self.mainIsOpen { self.showMain() }
