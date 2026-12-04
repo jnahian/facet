@@ -12,14 +12,18 @@ struct FacetApp: App {
             MainView().systemIntegration()
         }
         .defaultSize(width: 1000, height: 600)
+        .keyboardShortcut("0")
         .commands {
             CommandGroup(after: .appInfo) {
                 CheckForUpdatesButton()
                 SetUpExtensionButton()
             }
             CommandGroup(replacing: .newItem) {
-                Button("New Download…") { store.showAddURL = true }
-                    .keyboardShortcut("n")
+                Button("New Download…") {
+                    store.showMain()
+                    store.showAddURL = true
+                }
+                .keyboardShortcut("n")
                 Button("Open Torrent File…") {
                     let panel = NSOpenPanel()
                     panel.allowedContentTypes = [UTType(filenameExtension: "torrent") ?? .data]
@@ -42,9 +46,15 @@ struct FacetApp: App {
                     store.grabber = GrabberRequest()
                 }
             }
+            CommandGroup(after: .pasteboard) { FindCommand() }
+            CommandMenu("Downloads") { DownloadsMenu() }
+            CommandGroup(before: .sidebar) { SidebarPlaces() }
+            SidebarCommands()
             CommandGroup(before: .windowArrangement) {
                 Button("Mini Window") { MiniWindow.toggle() }
+                    .keyboardShortcut("m", modifiers: [.command, .shift])
                 Button("Drop Zone") { DropzoneWindow.toggle() }
+                    .keyboardShortcut("d", modifiers: [.command, .shift])
             }
         }
         WindowGroup("Download Details", id: "details", for: String.self) { $id in
@@ -57,10 +67,12 @@ struct FacetApp: App {
             StatisticsView().glassButtons()
         }
         .defaultSize(width: 520, height: 700)
+        .keyboardShortcut("s", modifiers: [.command, .shift])
         Window("Tools", id: "tools") {
             ToolsView().glassButtons()
         }
         .defaultSize(width: 620, height: 600)
+        .keyboardShortcut("t", modifiers: [.command, .shift])
         Window("Browser Extension", id: "extension") {
             ExtensionSetupView().glassButtons()
         }

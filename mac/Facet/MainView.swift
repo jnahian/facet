@@ -1,3 +1,4 @@
+import QuickLook
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -24,11 +25,15 @@ struct Row: Identifiable {
 struct MainView: View {
     private var store = Store.shared
     @Environment(\.openWindow) private var openWindow
+    /// `.key` unless a sheet or another window has the keyboard.
+    @Environment(\.controlActiveState) private var active
     @State private var filter: Filter? = .all
     @State private var selection = Set<String>()
     @State private var search = ""
     @State private var sortOrder = [KeyPathComparator(\Row.added, order: .reverse)]
     @State private var deletion: Deletion?
+    /// The finished file Quick Look shows.
+    @State private var preview: URL?
 
     /// A delete waiting for its answer; `withFiles` when "Delete with Files…" was chosen.
     private struct Deletion {
@@ -107,6 +112,7 @@ struct MainView: View {
             table
         }
         .searchable(text: $search)
+        .focusedSceneValue(\.sidebar, $filter)
         .toolbar { toolbar }
         .sheet(isPresented: Binding(
             get: { store.showAddURL || !store.captures.isEmpty || !store.videos.isEmpty || !store.torrents.isEmpty || !store.batches.isEmpty || !store.models.isEmpty },
@@ -174,6 +180,9 @@ struct MainView: View {
 
     private var table: some View {
         let rows = rows
+        // The selected finished files, in the list's order, for Quick Look.
+        let files = rows.filter { selection.contains($0.id) && $0.status == .completed }.map(\.item.fileURL)
+        let quickLook = { preview = preview == nil ? files.first : nil }
         return Table(rows, selection: $selection, sortOrder: $sortOrder) {
             TableColumn("Name", value: \.name) { row in
                 Label {
@@ -222,6 +231,24 @@ struct MainView: View {
                 }
             }
         }
+        // The menu bar's Downloads menu acts on the selection while the list has the keyboard,
+        // and so do these keys: never while typing in the search field or a sheet.
+        .focusedValue(\.downloads, active != .key ? nil : DownloadsTarget(
+            ids: selection, filter: filter, permanent: permanent,
+            delete: { askToDelete(selection, withFiles: $0) }, quickLook: quickLook))
+        .onKeyPress(.space) {
+            guard preview != nil || !files.isEmpty else { return .ignored }
+            quickLook()
+            return .handled
+        }
+        .onDeleteCommand { if !selection.isEmpty { askToDelete(selection) } }
+        .onCopyCommand {
+            let addresses = selected(selection).map(\.url)
+            return addresses.isEmpty ? [] : [NSItemProvider(object: addresses.joined(separator: "\n") as NSString)]
+        }
+        .quickLookPreview($preview, in: files)
+        // Quick Look follows the selection, as in Finder.
+        .onChange(of: selection) { if preview != nil { preview = files.first } }
         .overlay {
             if rows.isEmpty {
                 ContentUnavailableView(
@@ -272,7 +299,6 @@ struct MainView: View {
                 .disabled(!items.contains { status($0).canPause })
             Button("Delete", systemImage: "trash") { askToDelete(selection) }
                 .disabled(items.isEmpty)
-                .keyboardShortcut(.delete, modifiers: [])
         }
     }
 
@@ -281,30 +307,33 @@ struct MainView: View {
         if let first = items.first {
             if filter == .trash {
                 Button("Put Back") { store.invoke("restore_items", ["ids": Array(ids)]) }
-                Button("Delete from List…") { askToDelete(ids) }
+                Button("Delete from List…") { askToDelete(ids) }.keyboardShortcut(.delete)
                 Divider()
-                Button("Empty Trash") { store.invoke("empty_trash") }
+                Button("Empty Trash") { store.invoke("empty_trash") }.keyboardShortcut(.delete, modifiers: [.command, .shift])
             } else {
                 if items.contains(where: { status($0).canResume }) {
-                    Button("Resume") { store.invoke("start_items", ["ids": Array(ids)]) }
+                    Button("Resume") { store.invoke("start_items", ["ids": Array(ids)]) }.keyboardShortcut("r")
                 }
                 if items.contains(where: { status($0).canPause }) {
-                    Button("Pause") { store.invoke("pause_items", ["ids": Array(ids)]) }
+                    Button("Pause") { store.invoke("pause_items", ["ids": Array(ids)]) }.keyboardShortcut(".")
                 }
                 if first.status == .completed {
-                    Button("Open") { NSWorkspace.shared.open(first.fileURL) }
+                    Button("Open") { NSWorkspace.shared.open(first.fileURL) }.keyboardShortcut(.downArrow)
                     Button("Show in Finder") {
                         NSWorkspace.shared.activateFileViewerSelecting(
                             items.filter { $0.status == .completed }.map(\.fileURL))
                     }
+                    .keyboardShortcut("r", modifiers: [.command, .shift])
                     if items.count == 1 { ToolsMenu(item: first) { openWindow(id: "tools") } }
                 }
                 Button("Details") { openWindow(id: "details", value: first.id) }
-                Button("Properties…") { store.editingItem = first }
+                    .keyboardShortcut("i", modifiers: [.command, .option])
+                Button("Properties…") { store.editingItem = first }.keyboardShortcut("i")
                 Button("Copy Address") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(items.map(\.url).joined(separator: "\n"), forType: .string)
                 }
+                .keyboardShortcut("c")
                 Menu("Add to Queue") {
                     ForEach(store.queues) { queue in
                         Button(queue.name) { store.invoke("assign_to_queue", ["ids": Array(ids), "queueId": queue.id]) }
@@ -315,17 +344,20 @@ struct MainView: View {
                 }
                 if isQueue(filter) {
                     Button("Move Up") { store.invoke("move_in_queue", ["ids": Array(ids), "delta": -1]) }
+                        .keyboardShortcut(.upArrow, modifiers: [.command, .option])
                     Button("Move Down") { store.invoke("move_in_queue", ["ids": Array(ids), "delta": 1]) }
+                        .keyboardShortcut(.downArrow, modifiers: [.command, .option])
                 }
                 Divider()
-                Button(permanent ? "Delete" : "Move to Trash") { askToDelete(ids) }
+                Button(permanent ? "Delete" : "Move to Trash") { askToDelete(ids) }.keyboardShortcut(.delete)
                 Button("Delete with Files…") { askToDelete(ids, withFiles: true) }
+                    .keyboardShortcut(.delete, modifiers: [.command, .option])
             }
         } else if filter == .trash {
-            Button("Empty Trash") { store.invoke("empty_trash") }
+            Button("Empty Trash") { store.invoke("empty_trash") }.keyboardShortcut(.delete, modifiers: [.command, .shift])
         } else {
-            Button("Resume All") { store.invoke("resume_all") }
-            Button("Pause All") { store.invoke("pause_all") }
+            Button("Resume All") { store.invoke("resume_all") }.keyboardShortcut("r", modifiers: [.command, .option])
+            Button("Pause All") { store.invoke("pause_all") }.keyboardShortcut(".", modifiers: [.command, .option])
             Button("Remove Completed") { store.invoke("remove_completed") }
         }
     }
