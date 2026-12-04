@@ -19,6 +19,10 @@ struct DetailsView: View {
     var body: some View {
         if let item = store.items[id] {
             content(item, Row(item: item, progress: store.progress[id]))
+                // The Downloads menu acts on this download; it reads it from what has the keyboard.
+                .focusedSceneValue(\.downloads, DownloadsTarget(ids: [id]))
+                .focusable()
+                .focusEffectDisabled()
                 .task(id: id) {
                     while !Task.isCancelled {
                         // A failed read keeps the last one.

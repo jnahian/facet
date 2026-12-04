@@ -97,6 +97,7 @@ private struct CompleteView: View {
                     }
                     close()
                 }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
                 Button("Open") {
                     NSWorkspace.shared.open(item.fileURL)
                     close()
