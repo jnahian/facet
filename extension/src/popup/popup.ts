@@ -84,7 +84,7 @@ function mediaRow(g: StreamFamily): string {
   return `<div class="media" data-key="${esc(m.key)}">
     <span class="kind">${kindIcon(m)}</span>
     <span class="tx"><span class="name" title="${esc(m.url)}">${esc(m.name)}</span><span class="meta${picker ? ' has-variant' : ''}"><span>${esc(mediaMeta(m, !!picker))}</span>${picker}</span></span>
-    <button class="btn" data-act="media" data-key="${esc(m.key)}">${icons.download(14)}${t('download')}</button>
+    <button class="get" data-act="media" data-key="${esc(m.key)}" title="${t('download')}" aria-label="${t('download')}">${icons.download(16)}</button>
   </div>`;
 }
 
@@ -105,8 +105,7 @@ function render(): void {
   app.innerHTML = `
     <header class="top">
       <span class="tile">${prismMark(24)}</span>
-      <div class="brand"><b>Facet</b><span class="muted">${t('downloadManager')}</span></div>
-      ${chip(connection)}
+      <div class="brand"><b>Facet</b>${chip(connection)}</div>
     </header>
     ${alertCard(connection)}
     <section class="row glass">
@@ -118,15 +117,14 @@ function render(): void {
       } aria-label="${t('captureDownloads')}"><span></span></label>
     </section>
     <section class="section glass" id="media-section">${mediaSection(media)}</section>
-    <section class="grab">
-      <button class="btn" data-act="collect" data-mode="links">${icons.link(18)}${t('allLinks')}</button>
-      <button class="btn" data-act="collect" data-mode="images">${icons.image(18)}${t('allImages')}</button>
-      <button class="btn" data-act="collect" data-mode="videos">${icons.film(18)}${t('allVideos')}</button>
-    </section>
-    <footer class="foot">
-      <button class="btn ghost" data-act="open">${prismMark(16)}${t('openPrism')}</button>
-      <span class="spacer"></span>
-      <button class="btn ghost icon" data-act="options" title="${t('options')}" aria-label="${t('options')}">${icons.gear(16)}</button>
+    <footer class="bar">
+      <div class="tools glass">
+        <button class="btn ghost icon" data-act="collect" data-mode="links" title="${t('allLinks')}" aria-label="${t('allLinks')}">${icons.link(18)}</button>
+        <button class="btn ghost icon" data-act="collect" data-mode="images" title="${t('allImages')}" aria-label="${t('allImages')}">${icons.image(18)}</button>
+        <button class="btn ghost icon" data-act="collect" data-mode="videos" title="${t('allVideos')}" aria-label="${t('allVideos')}">${icons.film(18)}</button>
+        <button class="btn ghost icon" data-act="options" title="${t('options')}" aria-label="${t('options')}">${icons.gear(18)}</button>
+      </div>
+      <button class="btn glass open" data-act="open">${prismMark(16)}${t('openPrism')}</button>
     </footer>`;
 }
 

@@ -4,7 +4,7 @@ body { min-height: 100vh; }
 .hero h1 { margin: 0; font-size: 20px; letter-spacing: -.01em; }
 .hero p { margin: 2px 0 0; }
 .spacer { flex: 1; }
-.card { padding: 6px 20px; }
+.card { padding: 6px 22px; }
 .field { padding: 16px 0; border-bottom: 1px solid var(--glass-edge); }
 .field:last-of-type { border-bottom: 0; }
 .field > label, .field.toggle label:not(.switch) { display: block; font-weight: 600; font-size: 13.5px; }
