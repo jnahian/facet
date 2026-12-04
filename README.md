@@ -34,7 +34,7 @@ Free, open source, no ads, no accounts, no telemetry.
 | **Video and music** | YouTube and the [other sites yt-dlp supports](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md): pick a quality, or the audio only, with subtitles and SponsorBlock. HLS and DASH streams too. |
 | **Torrents** | `.torrent` files and magnet links open in Facet; choose which files to fetch. |
 | **AI models** | Download a model from [Hugging Face](https://huggingface.co) by name, link or search, with a file picker and an access token for gated models. |
-| **Browser** | Prism's extension for Chrome, Edge, Brave, Opera, Vivaldi and Firefox hands downloads to Facet. There is no Safari extension. |
+| **Browser** | Facet's extension for Chrome, Edge, Brave, Opera, Vivaldi and Firefox hands downloads to Facet, and puts a Download button over videos. There is no Safari extension. |
 | **Several at once** | Paste several addresses, or a range such as `photo-[001-120].jpg`, and choose from the list. The site grabber crawls a page and lists the files it finds. |
 | **Queues** | Queues with schedules and limits, categories with their own folders, and a trash for the list. |
 | **Tools** | Convert pictures, music and videos, make them fit under a size limit, or pack files into a ZIP. |
@@ -78,6 +78,10 @@ Facet has its own build of Prism's extension, **Facet Download Manager**, inside
 in the browser stores yet, so it is added by hand: **Facet → Set Up Browser Extension…** shows the
 folder and the steps for Chrome, Edge, Brave, Opera, Vivaldi and Firefox. Facet updates the
 extension with itself.
+
+The extension looks like the app: its popup, its options page and the Download button over videos
+are Liquid Glass capsules in system blue, in light and dark. The popup lists the media on the page,
+each with a download button, and sends all of a page's links, images or videos to Facet.
 
 Prism's own extension works with Facet too:
 **[Prism Download Manager in the Chrome Web Store](https://chromewebstore.google.com/detail/prism-download-manager/mmcdeiglkbfbicdjboocmhehodogilfl)**.
@@ -124,10 +128,12 @@ crates/prism-engine       download engine: segmented HTTP/FTP, HLS/DASH, resume,
 crates/prism-video        yt-dlp / ffmpeg management, quality choices, muxing
 crates/prism-torrent      BitTorrent / magnet
 crates/prism-native-host  browser ↔ app bridge (native messaging) and browser registration
-app/, extension/, site/   Prism's Tauri app, browser extension and website, kept from upstream
+extension/               the browser extension: Prism's source, built as Facet Download Manager
+app/, site/               Prism's Tauri app and website, kept from upstream
 ```
 
-How the engine works: [ARCHITECTURE.md](ARCHITECTURE.md).
+How the engine works: [ARCHITECTURE.md](ARCHITECTURE.md). Building and testing the extension:
+[extension/README.md](extension/README.md).
 
 ## Facet and Prism
 

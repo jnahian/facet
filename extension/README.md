@@ -68,8 +68,10 @@ of them can win, so disable them while using Prism.
   (`formatId: "best"`: the app picks the best format within the preferred quality). Elsewhere first *This video* — what the hovered element itself plays
   (`currentSrc`, `src`, `<source>` children, a `data-sources` quality list as on LinkedIn), best
   quality first — then the tab's other sniffed streams (other posts, autoplaying ads).
-* **Popup** — connection state (with a fix hint), pause-capture toggle, media on the page with
-  per-item Download, "All links / images / videos", Open Prism, Options. Follows the system theme.
+* **Popup** — connection state under the name (with a fix hint), pause-capture toggle, media on
+  the page with a round Download button per item, and a toolbar: all links, all images, all videos,
+  Options, beside Open Prism. Liquid Glass (capsules on a neutral backdrop, system blue), as the
+  options page and the video button are. Follows the system theme.
 * **Context menus** — Download with Prism (link/image/video/audio; a video that plays a `blob:`
   stream opens the Prism menu over it, or the app's video window without the in-page button), Download selection links,
   all links, all images, all videos (collected in every frame with `scripting.executeScript`).
@@ -245,8 +247,10 @@ popup connected state, media list and "All videos"; app down → fail-open + `!`
 Env: `PRISM_E2E_HEADED=1`, `PRISM_HOST_EXE=…`, `PRISM_E2E_CHROME_PATH=…` (use a specific
 Chromium / Chrome-for-Testing binary; branded Chrome/Edge cannot side-load extensions any more),
 `PRISM_E2E_BROWSERS=chromium[,chrome]` (registry keys to register). Screenshots land in
-`e2e/artifacts/`. The registry part is Windows-only; on Linux/macOS register into the matching
-Chromium config dir.
+`e2e/artifacts/`. The registry part is Windows-only. On macOS and Linux the host registers in
+Chromium's own folder (`~/Library/Application Support/Chromium/NativeMessagingHosts` on macOS,
+removed afterwards) and the test copies that manifest into its browser profile, where a Chromium
+started with its own profile folder looks for it.
 
 `node e2e/mock-app.mjs <dataDir>` runs the mock app standalone (prints every message) for manual
 testing with a real browser.
