@@ -16,7 +16,7 @@ export const VIDEO_BUTTON_CSS = `
 .wrap.show .pill, .wrap.show .dismiss, .wrap.show .menu { pointer-events: auto; }
 .controls { display: flex; align-items: center; gap: 4px; }
 .glass {
-  background: rgba(40,43,54,.5);
+  background: rgba(34,36,46,.68);
   -webkit-backdrop-filter: blur(20px) saturate(180%);
   backdrop-filter: blur(20px) saturate(180%);
   border: 1px solid rgba(255,255,255,.28);
@@ -36,7 +36,7 @@ export const VIDEO_BUTTON_CSS = `
 }
 .pill:hover, .pill[aria-expanded="true"], .dismiss:hover {
   border-color: rgba(255,255,255,.42);
-  background: rgba(64,68,84,.6);
+  background: rgba(52,55,70,.76);
 }
 .pill:focus-visible, .dismiss:focus-visible {
   outline: 2px solid #64a8ff; outline-offset: 2px;
@@ -50,7 +50,7 @@ export const VIDEO_BUTTON_CSS = `
 .menu {
   position: absolute; left: var(--menu-x); top: calc(100% + 6px);
   width: var(--menu-width); max-height: var(--menu-height); overflow: auto;
-  border-radius: 20px; padding: 6px; background: rgba(30,32,40,.72);
+  border-radius: 20px; padding: 6px; background: rgba(28,30,38,.8);
   display: none;
   scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.25) transparent;
 }
