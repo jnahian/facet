@@ -7,7 +7,7 @@
 //      PRISM_E2E_BROWSERS=chromium[,chrome] registry keys to register (Windows).
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -123,6 +123,11 @@ try {
   });
   const regStatus = JSON.parse(reg);
   assert.ok(regStatus.every((s) => s.registered && s.pointsToThisHost), `registration failed: ${reg}`);
+  // A browser started with its own profile folder reads the hosts from that folder (macOS, Linux).
+  if (process.platform !== 'win32') {
+    mkdirSync(join(profile, 'NativeMessagingHosts'), { recursive: true });
+    copyFileSync(regStatus[0].manifestPath, join(profile, 'NativeMessagingHosts', 'dev.prism.host.json'));
+  }
   console.log(`  registered host for: ${regStatus.map((s) => `${s.browser} (${s.location})`).join(', ')}`);
 
   const t0 = Date.now();
