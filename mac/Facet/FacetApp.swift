@@ -129,6 +129,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         UNUserNotificationCenter.current().delegate = self
         Store.shared.start()
         Store.shared.followSettings()
+        Store.shared.followMenuBarMenu()
         _ = updates
     }
 

@@ -88,6 +88,26 @@ extension Store {
         if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
     }
 
+    /// macOS 26 and later show a menu over another app's full screen only for an app without a
+    /// Dock icon: while the menu bar icon's menu is open, Facet has none. Not while Facet is in
+    /// front, which would take its menus away.
+    func followMenuBarMenu() {
+        guard #available(macOS 26, *) else { return }
+        let center = NotificationCenter.default
+        center.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                let fromMenuBar = NSApp.windows.contains { $0.level == .statusBar && $0.frame.contains(NSEvent.mouseLocation) }
+                guard !NSApp.isActive, fromMenuBar else { return }
+                NSApp.setActivationPolicy(.accessory)
+            }
+        }
+        center.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                self.syncDock(mainOpen: self.mainIsOpen)
+            }
+        }
+    }
+
     /// Whether the menu bar item is there. Dragging it out of the menu bar hides it too.
     var menuBarItem: Binding<Bool> {
         Binding {
