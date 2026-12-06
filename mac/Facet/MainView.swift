@@ -183,7 +183,7 @@ struct MainView: View {
         // The selected finished files, in the list's order, for Quick Look.
         let files = rows.filter { selection.contains($0.id) && $0.status == .completed }.map(\.item.fileURL)
         let quickLook = { preview = preview == nil ? files.first : nil }
-        return Table(rows, selection: $selection, sortOrder: $sortOrder) {
+        return Table(of: Row.self, selection: $selection, sortOrder: $sortOrder) {
             TableColumn("Name", value: \.name) { row in
                 Label {
                     Text(row.name).lineLimit(1).truncationMode(.middle)
@@ -218,6 +218,14 @@ struct MainView: View {
                     .foregroundStyle(.secondary)
             }
             .width(110)
+        } rows: {
+            // Finished files drag out into Finder, a chat or an e-mail, the selected ones together.
+            ForEach(rows) { row in
+                TableRow(row).itemProvider(row.status != .completed ? nil : {
+                    FileManager.default.fileExists(atPath: row.item.fileURL.path)
+                        ? NSItemProvider(contentsOf: row.item.fileURL) : nil
+                })
+            }
         }
         .contextMenu(forSelectionType: String.self) { ids in
             menu(for: ids)
