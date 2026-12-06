@@ -12,7 +12,7 @@ struct FacetApp: App {
             MainView().systemIntegration()
         }
         .defaultSize(width: 1000, height: 600)
-        .keyboardShortcut("0")
+        .shortcut(.mainWindow)
         .commands {
             CommandGroup(after: .appInfo) {
                 CheckForUpdatesButton()
@@ -23,7 +23,7 @@ struct FacetApp: App {
                     store.showMain()
                     store.showAddURL = true
                 }
-                .keyboardShortcut("n")
+                .shortcut(.newDownload)
                 Button("Open Torrent File…") {
                     let panel = NSOpenPanel()
                     panel.allowedContentTypes = [UTType(filenameExtension: "torrent") ?? .data]
@@ -31,7 +31,7 @@ struct FacetApp: App {
                     store.showMain()
                     store.torrents.append(TorrentRequest(source: path))
                 }
-                .keyboardShortcut("o")
+                .shortcut(.openTorrent)
                 Button("Download a Model from Hugging Face…") {
                     store.showMain()
                     store.models.append(ModelRequest(source: ""))
@@ -52,9 +52,9 @@ struct FacetApp: App {
             SidebarCommands()
             CommandGroup(before: .windowArrangement) {
                 Button("Mini Window") { MiniWindow.toggle() }
-                    .keyboardShortcut("m", modifiers: [.command, .shift])
+                    .shortcut(.miniWindow)
                 Button("Drop Zone") { DropzoneWindow.toggle() }
-                    .keyboardShortcut("d", modifiers: [.command, .shift])
+                    .shortcut(.dropZone)
             }
         }
         WindowGroup("Download Details", id: "details", for: String.self) { $id in
@@ -67,12 +67,12 @@ struct FacetApp: App {
             StatisticsView().glassButtons()
         }
         .defaultSize(width: 520, height: 700)
-        .keyboardShortcut("s", modifiers: [.command, .shift])
+        .shortcut(.statistics)
         Window("Tools", id: "tools") {
             ToolsView().glassButtons()
         }
         .defaultSize(width: 620, height: 600)
-        .keyboardShortcut("t", modifiers: [.command, .shift])
+        .shortcut(.tools)
         Window("Browser Extension", id: "extension") {
             ExtensionSetupView().glassButtons()
         }
@@ -111,16 +111,17 @@ private struct MenuBarMenu: View {
     private var store = Store.shared
 
     var body: some View {
-        Button("Open Facet") { store.showMain() }
+        Button("Open Facet") { store.showMain() }.shortcut(.mainWindow)
         Button("New Download…") {
             store.showMain()
             store.showAddURL = true
         }
+        .shortcut(.newDownload)
         Divider()
-        Button("Resume All") { store.invoke("resume_all") }
-        Button("Pause All") { store.invoke("pause_all") }
+        Button("Resume All") { store.invoke("resume_all") }.shortcut(.resumeAll)
+        Button("Pause All") { store.invoke("pause_all") }.shortcut(.pauseAll)
         Divider()
-        Button("Quit Facet") { NSApp.terminate(nil) }
+        Button("Quit Facet") { NSApp.terminate(nil) }.keyboardShortcut("q")
     }
 }
 

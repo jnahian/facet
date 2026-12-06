@@ -307,28 +307,28 @@ struct MainView: View {
         if let first = items.first {
             if filter == .trash {
                 Button("Put Back") { store.invoke("restore_items", ["ids": Array(ids)]) }
-                Button("Delete from List…") { askToDelete(ids) }.keyboardShortcut(.delete)
+                Button("Delete from List…") { askToDelete(ids) }.shortcut(.moveToTrash)
                 Divider()
-                Button("Empty Trash") { store.invoke("empty_trash") }.keyboardShortcut(.delete, modifiers: [.command, .shift])
+                Button("Empty Trash") { store.invoke("empty_trash") }.shortcut(.emptyTrash)
             } else {
                 if items.contains(where: { status($0).canResume }) {
-                    Button("Resume") { store.invoke("start_items", ["ids": Array(ids)]) }.keyboardShortcut("r")
+                    Button("Resume") { store.invoke("start_items", ["ids": Array(ids)]) }.shortcut(.resume)
                 }
                 if items.contains(where: { status($0).canPause }) {
-                    Button("Pause") { store.invoke("pause_items", ["ids": Array(ids)]) }.keyboardShortcut(".")
+                    Button("Pause") { store.invoke("pause_items", ["ids": Array(ids)]) }.shortcut(.pause)
                 }
                 if first.status == .completed {
-                    Button("Open") { NSWorkspace.shared.open(first.fileURL) }.keyboardShortcut(.downArrow)
+                    Button("Open") { NSWorkspace.shared.open(first.fileURL) }.shortcut(.open)
                     Button("Show in Finder") {
                         NSWorkspace.shared.activateFileViewerSelecting(
                             items.filter { $0.status == .completed }.map(\.fileURL))
                     }
-                    .keyboardShortcut("r", modifiers: [.command, .shift])
+                    .shortcut(.showInFinder)
                     if items.count == 1 { ToolsMenu(item: first) { openWindow(id: "tools") } }
                 }
                 Button("Details") { openWindow(id: "details", value: first.id) }
-                    .keyboardShortcut("i", modifiers: [.command, .option])
-                Button("Properties…") { store.editingItem = first }.keyboardShortcut("i")
+                    .shortcut(.details)
+                Button("Properties…") { store.editingItem = first }.shortcut(.properties)
                 Button("Copy Address") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(items.map(\.url).joined(separator: "\n"), forType: .string)
@@ -344,20 +344,20 @@ struct MainView: View {
                 }
                 if isQueue(filter) {
                     Button("Move Up") { store.invoke("move_in_queue", ["ids": Array(ids), "delta": -1]) }
-                        .keyboardShortcut(.upArrow, modifiers: [.command, .option])
+                        .shortcut(.moveUp)
                     Button("Move Down") { store.invoke("move_in_queue", ["ids": Array(ids), "delta": 1]) }
-                        .keyboardShortcut(.downArrow, modifiers: [.command, .option])
+                        .shortcut(.moveDown)
                 }
                 Divider()
-                Button(permanent ? "Delete" : "Move to Trash") { askToDelete(ids) }.keyboardShortcut(.delete)
+                Button(permanent ? "Delete" : "Move to Trash") { askToDelete(ids) }.shortcut(.moveToTrash)
                 Button("Delete with Files…") { askToDelete(ids, withFiles: true) }
-                    .keyboardShortcut(.delete, modifiers: [.command, .option])
+                    .shortcut(.deleteWithFiles)
             }
         } else if filter == .trash {
-            Button("Empty Trash") { store.invoke("empty_trash") }.keyboardShortcut(.delete, modifiers: [.command, .shift])
+            Button("Empty Trash") { store.invoke("empty_trash") }.shortcut(.emptyTrash)
         } else {
-            Button("Resume All") { store.invoke("resume_all") }.keyboardShortcut("r", modifiers: [.command, .option])
-            Button("Pause All") { store.invoke("pause_all") }.keyboardShortcut(".", modifiers: [.command, .option])
+            Button("Resume All") { store.invoke("resume_all") }.shortcut(.resumeAll)
+            Button("Pause All") { store.invoke("pause_all") }.shortcut(.pauseAll)
             Button("Remove Completed") { store.invoke("remove_completed") }
         }
     }

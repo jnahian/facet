@@ -11,6 +11,7 @@ struct SettingsView: View {
             NetworkSettings().tabItem { Label("Network", systemImage: "network") }
             BrowserSettings().tabItem { Label("Browser", systemImage: "globe") }
             SoundSettings().tabItem { Label("Sounds", systemImage: "speaker.wave.2") }
+            ShortcutSettings().tabItem { Label("Shortcuts", systemImage: "keyboard") }
         }
         .formStyle(.grouped)
         .frame(width: 520, height: 460)

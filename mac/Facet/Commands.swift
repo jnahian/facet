@@ -29,7 +29,7 @@ struct FindCommand: View {
             let field = NSApp.keyWindow?.toolbar?.items.lazy.compactMap { $0 as? NSSearchToolbarItem }.first
             field?.beginSearchInteraction()
         }
-        .keyboardShortcut("f")
+        .shortcut(.find)
     }
 }
 
@@ -46,53 +46,53 @@ struct DownloadsMenu: View {
         let trash = target?.filter == .trash
         let queue = if case .queue = target?.filter { true } else { false }
         Button("Resume") { store.invoke("start_items", ["ids": ids]) }
-            .keyboardShortcut("r")
+            .shortcut(.resume)
             .disabled(!items.contains { status($0).canResume && !$0.trashed })
         Button("Pause") { store.invoke("pause_items", ["ids": ids]) }
-            .keyboardShortcut(".")
+            .shortcut(.pause)
             .disabled(!items.contains { status($0).canPause })
         // ⌥: all of them.
         Button("Resume All") { store.invoke("resume_all") }
-            .keyboardShortcut("r", modifiers: [.command, .option])
+            .shortcut(.resumeAll)
         Button("Pause All") { store.invoke("pause_all") }
-            .keyboardShortcut(".", modifiers: [.command, .option])
+            .shortcut(.pauseAll)
         Divider()
         Button("Open") { files.forEach { NSWorkspace.shared.open($0) } }
-            .keyboardShortcut(.downArrow)
+            .shortcut(.open)
             .disabled(files.isEmpty || trash)
         // Space too, in the list.
         Button("Quick Look") { target?.quickLook?() }
-            .keyboardShortcut("y")
+            .shortcut(.quickLook)
             .disabled(files.isEmpty || target?.quickLook == nil)
         Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(files) }
-            .keyboardShortcut("r", modifiers: [.command, .shift])
+            .shortcut(.showInFinder)
             .disabled(files.isEmpty)
         Button("Details") { if let first = items.first { openWindow(id: "details", value: first.id) } }
-            .keyboardShortcut("i", modifiers: [.command, .option])
+            .shortcut(.details)
             .disabled(items.isEmpty)
         Button("Properties…") {
             store.showMain()  // its sheet is on the main window
             store.editingItem = items.first
         }
-        .keyboardShortcut("i")
+        .shortcut(.properties)
         .disabled(items.isEmpty || trash)
         Divider()
         Button("Move Up") { store.invoke("move_in_queue", ["ids": ids, "delta": -1]) }
-            .keyboardShortcut(.upArrow, modifiers: [.command, .option])
+            .shortcut(.moveUp)
             .disabled(items.isEmpty || !queue)
         Button("Move Down") { store.invoke("move_in_queue", ["ids": ids, "delta": 1]) }
-            .keyboardShortcut(.downArrow, modifiers: [.command, .option])
+            .shortcut(.moveDown)
             .disabled(items.isEmpty || !queue)
         Divider()
         Button(trash ? "Delete from List…" : target?.permanent == true ? "Delete" : "Move to Trash") { target?.delete?(false) }
-            .keyboardShortcut(.delete)
+            .shortcut(.moveToTrash)
             .disabled(items.isEmpty || target?.delete == nil)
         Button("Delete with Files…") { target?.delete?(true) }
-            .keyboardShortcut(.delete, modifiers: [.command, .option])
+            .shortcut(.deleteWithFiles)
             .disabled(items.isEmpty || target?.delete == nil)
         // It doesn't ask, so only with the trash in view.
         Button("Empty Trash") { store.invoke("empty_trash") }
-            .keyboardShortcut(.delete, modifiers: [.command, .shift])
+            .shortcut(.emptyTrash)
             .disabled(!trash || !store.items.values.contains(where: \.trashed))
     }
 
@@ -107,10 +107,10 @@ struct SidebarPlaces: View {
 
     var body: some View {
         Group {
-            Button("All Downloads") { filter?.wrappedValue = .all }.keyboardShortcut("1")
-            Button("Unfinished") { filter?.wrappedValue = .unfinished }.keyboardShortcut("2")
-            Button("Finished") { filter?.wrappedValue = .finished }.keyboardShortcut("3")
-            Button("Trash") { filter?.wrappedValue = .trash }.keyboardShortcut("4")
+            Button("All Downloads") { filter?.wrappedValue = .all }.shortcut(.allDownloads)
+            Button("Unfinished") { filter?.wrappedValue = .unfinished }.shortcut(.unfinished)
+            Button("Finished") { filter?.wrappedValue = .finished }.shortcut(.finished)
+            Button("Trash") { filter?.wrappedValue = .trash }.shortcut(.trash)
         }
         .disabled(filter == nil)
         Divider()
