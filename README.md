@@ -39,6 +39,7 @@ Free, open source, no ads, no accounts, no telemetry.
 | **Queues** | Queues with schedules and limits, categories with their own folders, and a trash for the list. |
 | **Tools** | Convert pictures, music and videos, make them fit under a size limit, or pack files into a ZIP. |
 | **Small windows** | A download-finished panel, a mini window with the downloads in progress, and a drop zone to drag links onto. |
+| **Keyboard** | Keys for every command, Finder's where Finder has the same one, and Space for Quick Look. Change them in *Settings › Shortcuts*. |
 | **The rest** | Download details with a live file map, statistics, a clipboard watcher for copied links, light and dark appearance, and updates through [Sparkle](https://sparkle-project.org). |
 
 Facet's interface is in English only.
@@ -59,6 +60,21 @@ Facet's interface is in English only.
 <p align="center">
   <img src="docs/screenshots/facet/complete.png" width="500" alt="The Download Complete panel">
 </p>
+
+## Keyboard shortcuts
+
+| Menu | Keys |
+|---|---|
+| **File** | ⌘N new download · ⌘O open a torrent file |
+| **Edit** | ⌘F find |
+| **Downloads** | ⌘R resume · ⌘. pause · ⌥⌘R resume all · ⌥⌘. pause all · ⌘↓ open · Space or ⌘Y Quick Look · ⇧⌘R show in Finder · ⌥⌘I details · ⌘I properties · ⌥⌘↑ ⌥⌘↓ move up and down · ⌘⌫ move to trash · ⌥⌘⌫ delete with files · ⇧⌘⌫ empty trash |
+| **View** | ⌘1 all downloads · ⌘2 unfinished · ⌘3 finished · ⌘4 trash |
+| **Window** | ⌘0 Facet · ⇧⌘M mini window · ⇧⌘D drop zone · ⇧⌘S statistics · ⇧⌘T tools |
+
+The Downloads keys act on the selected downloads while the list has the keyboard, so typing in the
+search field or a sheet keeps its own keys. The menu bar icon's menu shows its keys too. Every key
+here but Space can be changed or removed in *Settings › Shortcuts*, and *Restore Defaults* brings
+these back.
 
 ## Download
 

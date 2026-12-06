@@ -34,6 +34,9 @@ extension/                browser extension, one TypeScript source for Chromium 
 
 `mac/Facet.xcodeproj`, `mac/build`, `target` and `extension/build` are generated and ignored.
 
+Settings that are Facet's own (the keyboard shortcuts, the Tools preset) go in `UserDefaults`: the
+core's settings drop keys they don't know.
+
 ## Build and run
 
 ```bash
