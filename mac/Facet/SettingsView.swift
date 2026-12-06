@@ -3,18 +3,81 @@ import SwiftUI
 
 /// The settings the Mac app acts on, by their names in crates/prism-core/src/settings.rs.
 /// A change goes to the core at once.
+/// Its pages are in a sidebar, each with a coloured tile, as in System Settings.
 struct SettingsView: View {
+    @AppStorage("settingsPage") private var page = SettingsPage.general
+
     var body: some View {
-        TabView {
-            GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }
-            DownloadSettings().tabItem { Label("Downloads", systemImage: "arrow.down.circle") }
-            NetworkSettings().tabItem { Label("Network", systemImage: "network") }
-            BrowserSettings().tabItem { Label("Browser", systemImage: "globe") }
-            SoundSettings().tabItem { Label("Sounds", systemImage: "speaker.wave.2") }
-            ShortcutSettings().tabItem { Label("Shortcuts", systemImage: "keyboard") }
+        NavigationSplitView {
+            List(SettingsPage.allCases, selection: Binding { page } set: { if let new = $0 { page = new } }) { page in
+                Label {
+                    Text(page.title)
+                } icon: {
+                    Image(systemName: page.icon)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 20, height: 20)
+                        .background(page.color.gradient, in: .rect(cornerRadius: 5, style: .continuous))
+                }
+            }
+            .toolbar(removing: .sidebarToggle)
+            .navigationSplitViewColumnWidth(180)
+        } detail: {
+            page.content
+                .formStyle(.grouped)
+                .navigationTitle(page.title)
         }
-        .formStyle(.grouped)
-        .frame(width: 520, height: 460)
+        .frame(width: 720, height: 500)
+    }
+}
+
+private enum SettingsPage: String, CaseIterable, Identifiable {
+    case general, downloads, network, browser, sounds, shortcuts
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .general: "General"
+        case .downloads: "Downloads"
+        case .network: "Network"
+        case .browser: "Browser"
+        case .sounds: "Sounds"
+        case .shortcuts: "Shortcuts"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .general: "gearshape.fill"
+        case .downloads: "arrow.down"
+        case .network: "network"
+        case .browser: "puzzlepiece.extension.fill"
+        case .sounds: "speaker.wave.2.fill"
+        case .shortcuts: "keyboard.fill"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .general: .gray
+        case .downloads: .blue
+        case .network: .indigo
+        case .browser: .orange
+        case .sounds: .pink
+        case .shortcuts: .purple
+        }
+    }
+
+    @ViewBuilder var content: some View {
+        switch self {
+        case .general: GeneralSettings()
+        case .downloads: DownloadSettings()
+        case .network: NetworkSettings()
+        case .browser: BrowserSettings()
+        case .sounds: SoundSettings()
+        case .shortcuts: ShortcutSettings()
+        }
     }
 }
 
