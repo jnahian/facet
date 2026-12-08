@@ -9,7 +9,9 @@ extension Store {
 
     /// Lets `showMain` open the main window. The menu bar icon gives the action, and so does
     /// the window itself, as the icon may be hidden.
-    func openMain(with openWindow: OpenWindowAction) {
+    func openMain(with openWindow: OpenWindowAction, _ dismissWindow: DismissWindowAction) {
+        showDetails = { openWindow(id: "details", value: $0) }
+        closeDetails = { dismissWindow(id: "details", value: $0) }
         showTools = {
             openWindow(id: "tools")
             NSApp.activate()
@@ -24,6 +26,35 @@ extension Store {
                     .orderFrontRegardless()
             }
         }
+    }
+
+    /// "Start without the window": Facet waits in the menu bar. With the menu bar icon hidden the
+    /// window is the only way back to Facet, so it opens; so it does when Facet quits with its
+    /// last window, which closing this one would be.
+    func closeMainAtStart() {
+        guard let general = Core.now("settings")?["general"], general["startMinimized"].bool == true,
+            general["hideTrayIcon"].bool != true, general["closeToTray"].bool != false
+        else { return }
+        NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true }?.close()
+    }
+
+    /// "Show a download's window when it starts", as Prism does it: once for each time it starts,
+    /// so a window the user closed stays closed, at most three at once, and none for a model's
+    /// files, which have their own window. A finished download's window closes.
+    func showDetailsWhenStarted(_ item: DownloadItem) {
+        guard item.status.isActive else {
+            if shownDetails.remove(item.id) != nil, item.status == .completed { closeDetails?(item.id) }
+            return
+        }
+        let general = settings["general"]
+        let main = NSApp.windows.first { $0.isVisible && $0.identifier?.rawValue.hasPrefix("main") == true }
+        guard let showDetails, general["showProgressWindow"].bool == true, !shownDetails.contains(item.id),
+            item.queueId != "huggingface",
+            !(general["progressWindowInBackgroundOnly"].bool == true && main?.isMiniaturized == false),
+            NSApp.windows.count(where: { $0.isVisible && $0.identifier?.rawValue.hasPrefix("details") == true }) < 3
+        else { return }
+        shownDetails.insert(item.id)
+        showDetails(item.id)
     }
 
     /// Starts addresses the way the New Download field does: one gets the Download File sheet,
@@ -131,6 +162,7 @@ extension View {
 
 private struct MainWindowIntegration: ViewModifier {
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismissWindow) private var dismissWindow
     private var store = Store.shared
 
     func body(content: Content) -> some View {
@@ -147,7 +179,7 @@ private struct MainWindowIntegration: ViewModifier {
                 return true
             }
             .onAppear {
-                store.openMain(with: openWindow)
+                store.openMain(with: openWindow, dismissWindow)
                 store.syncDock(mainOpen: true)
             }
             .onDisappear { store.syncDock(mainOpen: false) }

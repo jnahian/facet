@@ -194,6 +194,14 @@ private struct GeneralSettings: View {
                 Toggle("Keep running in the menu bar when the window is closed", isOn: store.bool("general", "closeToTray"))
                 Toggle("Show notifications", isOn: store.bool("general", "notifications"))
                 AutomaticUpdatesToggle()
+                Toggle(isOn: store.bool("general", "startMinimized")) {
+                    Text("Start without the window")
+                    Text("Facet waits in the menu bar. Not with the menu bar icon hidden, or when Facet doesn't keep running there")
+                }
+                Toggle("Show a download's window when it starts", isOn: store.bool("general", "showProgressWindow"))
+                if store.settings["general"]["showProgressWindow"].bool == true {
+                    Toggle("Only when the main window is closed or minimized", isOn: store.bool("general", "progressWindowInBackgroundOnly"))
+                }
                 Toggle("Show a window when a download finishes", isOn: store.bool("general", "showCompletionDialog"))
             }
             SystemSettings()
@@ -384,6 +392,11 @@ private struct VideoSettings: View {
                 }
             }
             Section("Tools") {
+                Toggle(isOn: store.bool("video", "autoUpdate")) {
+                    Text("Keep yt-dlp up to date")
+                    Text("Facet's own copy, checked when Facet starts")
+                }
+                YtdlpUpdate()
                 tool("yt-dlp", "ytdlpPath")
                 tool("ffmpeg", "ffmpegPath")
             }
@@ -399,6 +412,46 @@ private struct VideoSettings: View {
         if !path.isEmpty, !isProgram(path), !(name == "yt-dlp" && isProgram(path + "/yt-dlp")) {
             warning("There is no program at this path. Give the path of the \(name) file itself")
         }
+    }
+}
+
+/// yt-dlp's version, and the check for a newer one.
+private struct YtdlpUpdate: View {
+    @State private var version = ""
+    @State private var result = ""
+    @State private var busy = false
+
+    var body: some View {
+        LabeledContent {
+            if busy { ProgressView().controlSize(.small) }
+            Button("Update Now") {
+                busy = true
+                Task {
+                    do {
+                        let outcome = try await Core.invoke("update_ytdlp", returning: JSONValue.self)
+                        result = switch outcome["status"].string {
+                        case "updated": "Updated"
+                        case "notManaged": "This copy is not Facet's own, so Facet leaves it alone"
+                        default: "Up to date"
+                        }
+                    } catch {
+                        result = error.localizedDescription
+                    }
+                    await read()
+                    busy = false
+                }
+            }
+            .disabled(busy)
+        } label: {
+            Text(version)
+            Text(result)
+        }
+        .task { await read() }
+    }
+
+    private func read() async {
+        let tool = try? await Core.invoke("tool_status", returning: JSONValue.self)["ytDlp"]
+        version = tool?["version"].string.map { "Version \($0)" } ?? "Not installed yet"
     }
 }
 
