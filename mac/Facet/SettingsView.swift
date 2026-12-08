@@ -96,7 +96,7 @@ extension Store {
 
     /// A number, shown divided by `unit` (a limit kept in bytes and shown in KB).
     func int(_ section: String, _ key: String, unit: Int = 1) -> Binding<Int> {
-        Binding { Int(self.settings[section][key].number ?? 0) / unit } set: { self.set(section, key, $0 * unit) }
+        Binding { Int(self.settings[section][key].number ?? 0) / unit } set: { self.set(section, key, min($0, .max / unit) * unit) }
     }
 
     func string(_ section: String, _ key: String) -> Binding<String> {
@@ -120,6 +120,8 @@ private struct Field: View {
     @Binding var value: String
     var prompt = ""
     @State private var text = ""
+    /// What was last sent, so that text the core refused is not sent again when the field goes away.
+    @State private var sent: String?
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -127,11 +129,29 @@ private struct Field: View {
             .focused($focused)
             .onAppear { text = value }
             .onChange(of: value) { text = $1 }
-            .onSubmit { value = text }
-            .onChange(of: focused) { if !$1, text != value { value = text } }
+            .onSubmit(save)
+            .onChange(of: focused) { if !$1 { save() } }
             // Closing Settings takes the field away without taking the focus from it first.
-            .onDisappear { if text != value { value = text } }
+            .onDisappear(perform: save)
     }
+
+    private func save() {
+        guard text != value, text != sent else { return }
+        sent = text
+        value = text
+    }
+}
+
+/// Whether the core takes `text` as an address with one of these schemes, as its `url::Url` reads it.
+private func isAddress(_ text: String, schemes: [String]) -> Bool {
+    guard let url = URLComponents(string: text, encodingInvalidCharacters: false) else { return false }
+    return schemes.contains(url.scheme?.lowercased() ?? "") && !(url.host ?? "").isEmpty && (url.port ?? 0) <= 65535
+}
+
+private func isProgram(_ path: String) -> Bool {
+    var folder: ObjCBool = false
+    return FileManager.default.fileExists(atPath: path, isDirectory: &folder) && !folder.boolValue
+        && FileManager.default.isExecutableFile(atPath: path)
 }
 
 /// A picker's row for a saved value that is none of its choices (another Prism's, or an imported
@@ -230,6 +250,7 @@ private struct NetworkSettings: View {
                 Picker("HTTP version", selection: store.string("connection", "httpVersion")) {
                     Text("HTTP/1.1, one connection per part").tag("http1")
                     Text("HTTP/2 when the server offers it").tag("auto")
+                    savedChoice(store.settings["connection"]["httpVersion"].string ?? "", unless: ["http1", "auto"])
                 }
                 NumberField(title: "Connect timeout (seconds)", value: store.int("connection", "connectTimeoutSecs"))
                 NumberField(title: "Read timeout (seconds)", value: store.int("connection", "readTimeoutSecs"))
@@ -254,10 +275,8 @@ private struct NetworkSettings: View {
             Section("Torrents") {
                 Field(title: "Extra trackers", value: store.list("connection", "torrentTrackers"), prompt: "Added to every torrent")
                 // As Connection::extra_trackers takes them.
-                let unused = store.settings["connection"]["torrentTrackers"].strings.filter {
-                    let url = URLComponents(string: $0)
-                    return !["udp", "http", "https", "ws", "wss"].contains(url?.scheme ?? "") || (url?.host ?? "").isEmpty
-                }
+                let unused = store.settings["connection"]["torrentTrackers"].strings
+                    .filter { !isAddress($0, schemes: ["udp", "http", "https", "ws", "wss"]) }
                 if !unused.isEmpty {
                     warning("Not used: \(unused.joined(separator: ", ")). A tracker starts with udp://, http://, https://, ws:// or wss://")
                 }
@@ -272,6 +291,9 @@ private struct NetworkSettings: View {
                         server.wrappedValue = typed.isEmpty || typed.contains("://") ? typed : "https://" + typed
                     },
                     prompt: "https://huggingface.co")
+                if !server.wrappedValue.isEmpty, !isAddress(server.wrappedValue, schemes: ["http", "https"]) {
+                    warning("Not used: a server's address starts with https:// or http://")
+                }
                 Text("A copy such as https://hf-mirror.com, for places where Hugging Face is blocked")
                     .font(.callout).foregroundStyle(.secondary)
             }
@@ -299,7 +321,6 @@ private struct BrowserSettings: View {
                     if key.wrappedValue == "ctrl" { Text("Control").tag("ctrl") }
                     Text("Shift").tag("shift")
                     Text("None").tag("none")
-                    savedChoice(key.wrappedValue, unless: ["alt", "ctrl", "shift", "none"])
                 } label: {
                     Text("Key that leaves a download to the browser")
                     Text("Hold it while clicking the link")
@@ -373,10 +394,9 @@ private struct VideoSettings: View {
     /// passed over, and a wrong one for ffmpeg leaves streams unjoined.
     @ViewBuilder private func tool(_ name: String, _ key: String) -> some View {
         Field(title: name, value: store.string("video", key), prompt: "Facet's own")
-        let path = (store.settings["video"][key].string ?? "").trimmingCharacters(in: .whitespaces)
-        var folder: ObjCBool = false
-        if !path.isEmpty, !FileManager.default.isExecutableFile(atPath: path)
-            || (FileManager.default.fileExists(atPath: path, isDirectory: &folder) && folder.boolValue) {
+        let path = (store.settings["video"][key].string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        // yt-dlp may be given as its folder; ffmpeg is run as it is.
+        if !path.isEmpty, !isProgram(path), !(name == "yt-dlp" && isProgram(path + "/yt-dlp")) {
             warning("There is no program at this path. Give the path of the \(name) file itself")
         }
     }
@@ -395,7 +415,7 @@ private struct AutomationSettings: View {
             Section {
                 Toggle(isOn: store.bool("automation", "enabled")) {
                     Text("Let AI agents and scripts use Facet")
-                    Text("They can add downloads, follow them, and pause, resume or take them off the list. Finished files are never deleted.")
+                    Text("They can add downloads, follow them, pause, resume or take them off the list, start and stop queues, and set the speed limit. Finished files are never deleted.")
                 }
                 if host.hasPrefix("/Volumes/") || host.contains("/AppTranslocation/") {
                     warning("Move Facet to the Applications folder and open it from there first: the paths below stop working once this copy is gone")
