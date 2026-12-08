@@ -32,7 +32,7 @@ struct SettingsView: View {
 }
 
 private enum SettingsPage: String, CaseIterable, Identifiable {
-    case general, downloads, network, browser, sounds, shortcuts
+    case general, downloads, network, browser, video, sounds, automation, shortcuts
 
     var id: Self { self }
 
@@ -42,7 +42,9 @@ private enum SettingsPage: String, CaseIterable, Identifiable {
         case .downloads: "Downloads"
         case .network: "Network"
         case .browser: "Browser"
+        case .video: "Video"
         case .sounds: "Sounds"
+        case .automation: "MCP & CLI"
         case .shortcuts: "Shortcuts"
         }
     }
@@ -53,7 +55,9 @@ private enum SettingsPage: String, CaseIterable, Identifiable {
         case .downloads: "arrow.down"
         case .network: "network"
         case .browser: "puzzlepiece.extension.fill"
+        case .video: "play.rectangle.fill"
         case .sounds: "speaker.wave.2.fill"
+        case .automation: "terminal.fill"
         case .shortcuts: "keyboard.fill"
         }
     }
@@ -64,7 +68,9 @@ private enum SettingsPage: String, CaseIterable, Identifiable {
         case .downloads: .blue
         case .network: .indigo
         case .browser: .orange
+        case .video: .red
         case .sounds: .pink
+        case .automation: .green
         case .shortcuts: .purple
         }
     }
@@ -75,7 +81,9 @@ private enum SettingsPage: String, CaseIterable, Identifiable {
         case .downloads: DownloadSettings()
         case .network: NetworkSettings()
         case .browser: BrowserSettings()
+        case .video: VideoSettings()
         case .sounds: SoundSettings()
+        case .automation: AutomationSettings()
         case .shortcuts: ShortcutSettings()
         }
     }
@@ -88,7 +96,7 @@ extension Store {
 
     /// A number, shown divided by `unit` (a limit kept in bytes and shown in KB).
     func int(_ section: String, _ key: String, unit: Int = 1) -> Binding<Int> {
-        Binding { Int(self.settings[section][key].number ?? 0) / unit } set: { self.set(section, key, $0 * unit) }
+        Binding { Int(self.settings[section][key].number ?? 0) / unit } set: { self.set(section, key, min($0, .max / unit) * unit) }
     }
 
     func string(_ section: String, _ key: String) -> Binding<String> {
@@ -112,6 +120,8 @@ private struct Field: View {
     @Binding var value: String
     var prompt = ""
     @State private var text = ""
+    /// What was last sent, so that text the core refused is not sent again when the field goes away.
+    @State private var sent: String?
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -119,9 +129,40 @@ private struct Field: View {
             .focused($focused)
             .onAppear { text = value }
             .onChange(of: value) { text = $1 }
-            .onSubmit { value = text }
-            .onChange(of: focused) { if !$1, text != value { value = text } }
+            .onSubmit(save)
+            .onChange(of: focused) { if !$1 { save() } }
+            // Closing Settings takes the field away without taking the focus from it first.
+            .onDisappear(perform: save)
     }
+
+    private func save() {
+        guard text != value, text != sent else { return }
+        sent = text
+        value = text
+    }
+}
+
+/// Whether the core takes `text` as an address with one of these schemes, as its `url::Url` reads it.
+private func isAddress(_ text: String, schemes: [String]) -> Bool {
+    guard let url = URLComponents(string: text, encodingInvalidCharacters: false) else { return false }
+    return schemes.contains(url.scheme?.lowercased() ?? "") && !(url.host ?? "").isEmpty && (url.port ?? 0) <= 65535
+}
+
+private func isProgram(_ path: String) -> Bool {
+    var folder: ObjCBool = false
+    return FileManager.default.fileExists(atPath: path, isDirectory: &folder) && !folder.boolValue
+        && FileManager.default.isExecutableFile(atPath: path)
+}
+
+/// A picker's row for a saved value that is none of its choices (another Prism's, or an imported
+/// file's), so that the picker shows it.
+@ViewBuilder private func savedChoice(_ value: String, unless known: [String]) -> some View {
+    if !value.isEmpty, !known.contains(value) { Text(value).tag(value) }
+}
+
+/// Says so in red when something saved will not be used.
+private func warning(_ text: String) -> some View {
+    Text(text).font(.callout).foregroundStyle(.red)
 }
 
 /// A whole number in a text field.
@@ -209,6 +250,7 @@ private struct NetworkSettings: View {
                 Picker("HTTP version", selection: store.string("connection", "httpVersion")) {
                     Text("HTTP/1.1, one connection per part").tag("http1")
                     Text("HTTP/2 when the server offers it").tag("auto")
+                    savedChoice(store.settings["connection"]["httpVersion"].string ?? "", unless: ["http1", "auto"])
                 }
                 NumberField(title: "Connect timeout (seconds)", value: store.int("connection", "connectTimeoutSecs"))
                 NumberField(title: "Read timeout (seconds)", value: store.int("connection", "readTimeoutSecs"))
@@ -230,6 +272,31 @@ private struct NetworkSettings: View {
                     Field(title: "Not for these hosts", value: store.list("proxy", "bypass"))
                 }
             }
+            Section("Torrents") {
+                Field(title: "Extra trackers", value: store.list("connection", "torrentTrackers"), prompt: "Added to every torrent")
+                // As Connection::extra_trackers takes them.
+                let unused = store.settings["connection"]["torrentTrackers"].strings
+                    .filter { !isAddress($0, schemes: ["udp", "http", "https", "ws", "wss"]) }
+                if !unused.isEmpty {
+                    warning("Not used: \(unused.joined(separator: ", ")). A tracker starts with udp://, http://, https://, ws:// or wss://")
+                }
+            }
+            Section("Hugging Face") {
+                let server = store.string("huggingFace", "endpoint")
+                Field(
+                    title: "Server",
+                    value: Binding { server.wrappedValue } set: {
+                        // The core takes only a whole address, and uses huggingface.co for anything else.
+                        let typed = $0.trimmingCharacters(in: .whitespaces)
+                        server.wrappedValue = typed.isEmpty || typed.contains("://") ? typed : "https://" + typed
+                    },
+                    prompt: "https://huggingface.co")
+                if !server.wrappedValue.isEmpty, !isAddress(server.wrappedValue, schemes: ["http", "https"]) {
+                    warning("Not used: a server's address starts with https:// or http://")
+                }
+                Text("A copy such as https://hf-mirror.com, for places where Hugging Face is blocked")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
         }
     }
 }
@@ -243,13 +310,146 @@ private struct BrowserSettings: View {
                 Toggle("Take over downloads from the browser", isOn: store.bool("capture", "enabled"))
                 Toggle("Ask where to save each one", isOn: store.bool("general", "showCaptureDialog"))
                 Toggle("Don't ask for files that have a category", isOn: store.bool("general", "skipDialogForCategorized"))
+                Toggle(isOn: store.bool("downloads", "autoStart")) {
+                    Text("Start downloads from the browser right away")
+                    Text("The ones Facet doesn't ask about. Off: they wait in the list")
+                }
+                let key = store.string("capture", "bypassKey")
+                Picker(selection: key) {
+                    Text("Option").tag("alt")
+                    // A click with Control opens the browser's menu on a Mac, so it is no choice here.
+                    if key.wrappedValue == "ctrl" { Text("Control").tag("ctrl") }
+                    Text("Shift").tag("shift")
+                    Text("None").tag("none")
+                } label: {
+                    Text("Key that leaves a download to the browser")
+                    Text("Hold it while clicking the link")
+                }
+            }
+            Section {
                 Toggle("Show the Download button on videos", isOn: store.bool("capture", "videoButton"))
+                if store.settings["capture"]["videoButton"].bool ?? true {
+                    let style = store.string("capture", "videoButtonStyle")
+                    Picker("Button", selection: style) {
+                        Text("Download, with its label").tag("full")
+                        Text("Small and round").tag("compact")
+                        savedChoice(style.wrappedValue, unless: ["full", "compact"])
+                    }
+                }
             }
             Section {
                 NumberField(title: "Leave files smaller than this to the browser (KB)", value: store.int("capture", "minSizeKb"))
                 Field(title: "File types", value: store.list("capture", "extensions"))
+                Field(title: "MIME types", value: store.list("capture", "mimeTypes"))
                 Field(title: "Never from these sites", value: store.list("capture", "excludedSites"))
             }
+        }
+    }
+}
+
+private struct VideoSettings: View {
+    private var store = Store.shared
+
+    var body: some View {
+        let codec = store.string("video", "preferredCodec")
+        let cookies = store.string("video", "cookiesFromBrowser")
+        let browsers = ["chrome", "edge", "firefox", "brave", "opera", "vivaldi"]
+        Form {
+            Section {
+                Picker(selection: codec) {
+                    Text("Automatic").tag("")
+                    Text("AV1").tag("av1")
+                    Text("VP9").tag("vp9")
+                    Text("H.264").tag("h264")
+                    savedChoice(codec.wrappedValue, unless: ["av1", "vp9", "h264"])
+                } label: {
+                    Text("Preferred codec")
+                    Text("When a video comes in several codecs at the same quality")
+                }
+                Toggle(isOn: store.bool("video", "accelerate")) {
+                    Text("Download over several connections")
+                    Text("Facet downloads the direct formats itself, then ffmpeg joins them")
+                }
+                Toggle(isOn: store.bool("video", "numberPlaylistVideos")) {
+                    Text("Number playlist videos")
+                    Text("Each file name starts with the video's place in the playlist: 01 - Title")
+                }
+                Picker(selection: cookies) {
+                    Text("None").tag("")
+                    ForEach(browsers, id: \.self) { Text($0.capitalized).tag($0) }
+                    savedChoice(cookies.wrappedValue, unless: browsers)
+                } label: {
+                    Text("Cookies from browser")
+                    Text("For videos that need you to be signed in")
+                }
+            }
+            Section("Tools") {
+                tool("yt-dlp", "ytdlpPath")
+                tool("ffmpeg", "ffmpegPath")
+            }
+        }
+    }
+
+    /// A path to the user's own copy of a tool. The core does not check it: a wrong one for yt-dlp is
+    /// passed over, and a wrong one for ffmpeg leaves streams unjoined.
+    @ViewBuilder private func tool(_ name: String, _ key: String) -> some View {
+        Field(title: name, value: store.string("video", key), prompt: "Facet's own")
+        let path = (store.settings["video"][key].string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        // yt-dlp may be given as its folder; ffmpeg is run as it is.
+        if !path.isEmpty, !isProgram(path), !(name == "yt-dlp" && isProgram(path + "/yt-dlp")) {
+            warning("There is no program at this path. Give the path of the \(name) file itself")
+        }
+    }
+}
+
+/// AI agents and scripts reach Facet through the helper program in the app, once this is on.
+private struct AutomationSettings: View {
+    private var store = Store.shared
+    private let host = Bundle.main.url(forAuxiliaryExecutable: "prism-native-host")?.path ?? "prism-native-host"
+    /// Set when this app keeps its data apart (a Debug build): the helper needs it too, to find this app.
+    private let dataDir = getenv("PRISM_DATA_DIR").map { String(cString: $0) }
+
+    var body: some View {
+        let env = dataDir.map { "PRISM_DATA_DIR=\(quoted($0)) " } ?? ""
+        Form {
+            Section {
+                Toggle(isOn: store.bool("automation", "enabled")) {
+                    Text("Let AI agents and scripts use Facet")
+                    Text("They can add downloads, follow them, pause, resume or take them off the list, start and stop queues, and set the speed limit. Finished files are never deleted.")
+                }
+                if host.hasPrefix("/Volumes/") || host.contains("/AppTranslocation/") {
+                    warning("Move Facet to the Applications folder and open it from there first: the paths below stop working once this copy is gone")
+                }
+            }
+            Section("AI agents (MCP)") {
+                code("Claude Code", "claude mcp add facet \(dataDir == nil ? "" : "-e \(env)")-- \(quoted(host)) mcp")
+                code("Other agents", json)
+            }
+            Section("Command line") {
+                code("Program", host)
+                code("Examples", ["add https://example.com/file.zip --wait", "list --status active", "limit 2M", "help commands"]
+                    .map { "\(env)\(quoted(host)) \($0)" }.joined(separator: "\n"))
+            }
+        }
+    }
+
+    /// In single quotes, where the shell changes nothing.
+    private func quoted(_ text: String) -> String {
+        "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
+    private var json: String {
+        var server: [String: Any] = ["command": host, "args": ["mcp"]]
+        if let dataDir { server["env"] = ["PRISM_DATA_DIR": dataDir] }
+        let data = try? JSONSerialization.data(
+            withJSONObject: ["mcpServers": ["facet": server]], options: [.sortedKeys, .withoutEscapingSlashes])
+        return String(decoding: data ?? Data(), as: UTF8.self)
+    }
+
+    private func code(_ title: String, _ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+            Text(text).font(.callout.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
         }
     }
 }
