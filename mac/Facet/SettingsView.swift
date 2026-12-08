@@ -129,7 +129,20 @@ private struct Field: View {
             .onChange(of: value) { text = $1 }
             .onSubmit { value = text }
             .onChange(of: focused) { if !$1, text != value { value = text } }
+            // Closing Settings takes the field away without taking the focus from it first.
+            .onDisappear { if text != value { value = text } }
     }
+}
+
+/// A picker's row for a saved value that is none of its choices (another Prism's, or an imported
+/// file's), so that the picker shows it.
+@ViewBuilder private func savedChoice(_ value: String, unless known: [String]) -> some View {
+    if !value.isEmpty, !known.contains(value) { Text(value).tag(value) }
+}
+
+/// Says so in red when something saved will not be used.
+private func warning(_ text: String) -> some View {
+    Text(text).font(.callout).foregroundStyle(.red)
 }
 
 /// A whole number in a text field.
@@ -240,12 +253,25 @@ private struct NetworkSettings: View {
             }
             Section("Torrents") {
                 Field(title: "Extra trackers", value: store.list("connection", "torrentTrackers"), prompt: "Added to every torrent")
+                // As Connection::extra_trackers takes them.
+                let unused = store.settings["connection"]["torrentTrackers"].strings.filter {
+                    let url = URLComponents(string: $0)
+                    return !["udp", "http", "https", "ws", "wss"].contains(url?.scheme ?? "") || (url?.host ?? "").isEmpty
+                }
+                if !unused.isEmpty {
+                    warning("Not used: \(unused.joined(separator: ", ")). A tracker starts with udp://, http://, https://, ws:// or wss://")
+                }
             }
             Section("Hugging Face") {
                 let server = store.string("huggingFace", "endpoint")
                 Field(
-                    title: "Server", value: Binding { server.wrappedValue } set: { server.wrappedValue = $0.trimmingCharacters(in: .whitespaces) },
-                    prompt: "huggingface.co")
+                    title: "Server",
+                    value: Binding { server.wrappedValue } set: {
+                        // The core takes only a whole address, and uses huggingface.co for anything else.
+                        let typed = $0.trimmingCharacters(in: .whitespaces)
+                        server.wrappedValue = typed.isEmpty || typed.contains("://") ? typed : "https://" + typed
+                    },
+                    prompt: "https://huggingface.co")
                 Text("A copy such as https://hf-mirror.com, for places where Hugging Face is blocked")
                     .font(.callout).foregroundStyle(.secondary)
             }
@@ -263,14 +289,17 @@ private struct BrowserSettings: View {
                 Toggle("Ask where to save each one", isOn: store.bool("general", "showCaptureDialog"))
                 Toggle("Don't ask for files that have a category", isOn: store.bool("general", "skipDialogForCategorized"))
                 Toggle(isOn: store.bool("downloads", "autoStart")) {
-                    Text("Start downloads from the browser at once")
+                    Text("Start downloads from the browser right away")
                     Text("The ones Facet doesn't ask about. Off: they wait in the list")
                 }
-                Picker(selection: store.string("capture", "bypassKey")) {
+                let key = store.string("capture", "bypassKey")
+                Picker(selection: key) {
                     Text("Option").tag("alt")
-                    Text("Control").tag("ctrl")
+                    // A click with Control opens the browser's menu on a Mac, so it is no choice here.
+                    if key.wrappedValue == "ctrl" { Text("Control").tag("ctrl") }
                     Text("Shift").tag("shift")
                     Text("None").tag("none")
+                    savedChoice(key.wrappedValue, unless: ["alt", "ctrl", "shift", "none"])
                 } label: {
                     Text("Key that leaves a download to the browser")
                     Text("Hold it while clicking the link")
@@ -279,9 +308,11 @@ private struct BrowserSettings: View {
             Section {
                 Toggle("Show the Download button on videos", isOn: store.bool("capture", "videoButton"))
                 if store.settings["capture"]["videoButton"].bool ?? true {
-                    Picker("Button", selection: store.string("capture", "videoButtonStyle")) {
+                    let style = store.string("capture", "videoButtonStyle")
+                    Picker("Button", selection: style) {
                         Text("Download, with its label").tag("full")
                         Text("Small and round").tag("compact")
+                        savedChoice(style.wrappedValue, unless: ["full", "compact"])
                     }
                 }
             }
@@ -299,13 +330,17 @@ private struct VideoSettings: View {
     private var store = Store.shared
 
     var body: some View {
+        let codec = store.string("video", "preferredCodec")
+        let cookies = store.string("video", "cookiesFromBrowser")
+        let browsers = ["chrome", "edge", "firefox", "brave", "opera", "vivaldi"]
         Form {
             Section {
-                Picker(selection: store.string("video", "preferredCodec")) {
+                Picker(selection: codec) {
                     Text("Automatic").tag("")
                     Text("AV1").tag("av1")
                     Text("VP9").tag("vp9")
                     Text("H.264").tag("h264")
+                    savedChoice(codec.wrappedValue, unless: ["av1", "vp9", "h264"])
                 } label: {
                     Text("Preferred codec")
                     Text("When a video comes in several codecs at the same quality")
@@ -318,18 +353,31 @@ private struct VideoSettings: View {
                     Text("Number playlist videos")
                     Text("Each file name starts with the video's place in the playlist: 01 - Title")
                 }
-                Picker(selection: store.string("video", "cookiesFromBrowser")) {
+                Picker(selection: cookies) {
                     Text("None").tag("")
-                    ForEach(["chrome", "edge", "firefox", "brave", "opera", "vivaldi"], id: \.self) { Text($0.capitalized).tag($0) }
+                    ForEach(browsers, id: \.self) { Text($0.capitalized).tag($0) }
+                    savedChoice(cookies.wrappedValue, unless: browsers)
                 } label: {
                     Text("Cookies from browser")
                     Text("For videos that need you to be signed in")
                 }
             }
             Section("Tools") {
-                Field(title: "yt-dlp", value: store.string("video", "ytdlpPath"), prompt: "Facet's own")
-                Field(title: "ffmpeg", value: store.string("video", "ffmpegPath"), prompt: "Facet's own")
+                tool("yt-dlp", "ytdlpPath")
+                tool("ffmpeg", "ffmpegPath")
             }
+        }
+    }
+
+    /// A path to the user's own copy of a tool. The core does not check it: a wrong one for yt-dlp is
+    /// passed over, and a wrong one for ffmpeg leaves streams unjoined.
+    @ViewBuilder private func tool(_ name: String, _ key: String) -> some View {
+        Field(title: name, value: store.string("video", key), prompt: "Facet's own")
+        let path = (store.settings["video"][key].string ?? "").trimmingCharacters(in: .whitespaces)
+        var folder: ObjCBool = false
+        if !path.isEmpty, !FileManager.default.isExecutableFile(atPath: path)
+            || (FileManager.default.fileExists(atPath: path, isDirectory: &folder) && folder.boolValue) {
+            warning("There is no program at this path. Give the path of the \(name) file itself")
         }
     }
 }
@@ -338,25 +386,44 @@ private struct VideoSettings: View {
 private struct AutomationSettings: View {
     private var store = Store.shared
     private let host = Bundle.main.url(forAuxiliaryExecutable: "prism-native-host")?.path ?? "prism-native-host"
+    /// Set when this app keeps its data apart (a Debug build): the helper needs it too, to find this app.
+    private let dataDir = getenv("PRISM_DATA_DIR").map { String(cString: $0) }
 
     var body: some View {
+        let env = dataDir.map { "PRISM_DATA_DIR=\(quoted($0)) " } ?? ""
         Form {
             Section {
                 Toggle(isOn: store.bool("automation", "enabled")) {
                     Text("Let AI agents and scripts use Facet")
-                    Text("They can add downloads, follow them, and pause, resume or take them off the list. Files are never deleted.")
+                    Text("They can add downloads, follow them, and pause, resume or take them off the list. Finished files are never deleted.")
+                }
+                if host.hasPrefix("/Volumes/") || host.contains("/AppTranslocation/") {
+                    warning("Move Facet to the Applications folder and open it from there first: the paths below stop working once this copy is gone")
                 }
             }
             Section("AI agents (MCP)") {
-                code("Claude Code", "claude mcp add facet -- \"\(host)\" mcp")
-                code("Other agents", "{ \"mcpServers\": { \"facet\": { \"command\": \"\(host)\", \"args\": [\"mcp\"] } } }")
+                code("Claude Code", "claude mcp add facet \(dataDir == nil ? "" : "-e \(env)")-- \(quoted(host)) mcp")
+                code("Other agents", json)
             }
             Section("Command line") {
                 code("Program", host)
                 code("Examples", ["add https://example.com/file.zip --wait", "list --status active", "limit 2M", "help commands"]
-                    .map { "prism-native-host \($0)" }.joined(separator: "\n"))
+                    .map { "\(env)\(quoted(host)) \($0)" }.joined(separator: "\n"))
             }
         }
+    }
+
+    /// In single quotes, where the shell changes nothing.
+    private func quoted(_ text: String) -> String {
+        "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
+    private var json: String {
+        var server: [String: Any] = ["command": host, "args": ["mcp"]]
+        if let dataDir { server["env"] = ["PRISM_DATA_DIR": dataDir] }
+        let data = try? JSONSerialization.data(
+            withJSONObject: ["mcpServers": ["facet": server]], options: [.sortedKeys, .withoutEscapingSlashes])
+        return String(decoding: data ?? Data(), as: UTF8.self)
     }
 
     private func code(_ title: String, _ text: String) -> some View {
