@@ -41,8 +41,9 @@ jobs:
             echo "Prism $version is in main already."
             exit 0
           fi
-          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
-            echo "The branch $branch exists already."
+          # A closed pull request counts too: closing it is how a release is skipped.
+          if [ -n "$(gh pr list --head "$branch" --state all --json number --jq '.[].number')" ]; then
+            echo "Prism $version has a pull request already."
             exit 0
           fi
 
