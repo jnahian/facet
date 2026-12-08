@@ -52,6 +52,8 @@ final class Store {
     @ObservationIgnored var closeDetails: ((String) -> Void)?
     /// The downloads whose window opened by itself when they started.
     @ObservationIgnored var shownDetails: Set<String> = []
+    /// The downloads with a Details window on screen, or about to be.
+    @ObservationIgnored var openDetails: Set<String> = []
     @ObservationIgnored private var sound: NSSound?
     /// When the current burst of "Download complete" / "Download failed" notifications began,
     /// and how many it has: at most three in ten seconds, as hundreds of files can finish at once.
@@ -82,7 +84,7 @@ final class Store {
             self.upsert(boot.items)
             // "Keep yt-dlp up to date": Facet's own copy, once there is one. Videos work without the check.
             if boot.settings["video"]["autoUpdate"].bool == true,
-                try await Core.invoke("tool_status", returning: JSONValue.self)["ytDlp"]["source"].string == "managed" {
+                (try? await Core.invoke("tool_status", returning: JSONValue.self))?["ytDlp"]["source"].string == "managed" {
                 _ = try? await Core.invoke("update_ytdlp")
             }
         }
@@ -184,6 +186,7 @@ final class Store {
             for id in ids {
                 items[id] = nil
                 progress[id] = nil
+                if shownDetails.remove(id) != nil { closeDetails?(id) }
             }
         case .progress(let list):
             for p in list where items[p.id] != nil { progress[p.id] = p }

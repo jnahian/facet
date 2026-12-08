@@ -10,8 +10,25 @@ extension Store {
     /// Lets `showMain` open the main window. The menu bar icon gives the action, and so does
     /// the window itself, as the icon may be hidden.
     func openMain(with openWindow: OpenWindowAction, _ dismissWindow: DismissWindowAction) {
-        showDetails = { openWindow(id: "details", value: $0) }
-        closeDetails = { dismissWindow(id: "details", value: $0) }
+        showDetails = {
+            let before = NSApp.windows
+            openWindow(id: "details", value: $0)
+            // It opens by itself, maybe while the user is in another app (a download sent from
+            // the browser): in front of that app too, without taking the keyboard.
+            DispatchQueue.main.async {
+                for window in NSApp.windows
+                where window.identifier?.rawValue.hasPrefix("details") == true && !before.contains(window) {
+                    window.orderFrontRegardless()
+                }
+            }
+        }
+        closeDetails = { id in
+            // Facet quits with its last window when it does not stay in the menu bar: a window
+            // that closes by itself is never that one.
+            let stays = self.settings["general"]["closeToTray"].bool ?? true
+            guard stays || NSApp.windows.count(where: { $0.isVisible && $0.canBecomeMain }) > 1 else { return }
+            dismissWindow(id: "details", value: id)
+        }
         showTools = {
             openWindow(id: "tools")
             NSApp.activate()
@@ -30,9 +47,11 @@ extension Store {
 
     /// "Start without the window": Facet waits in the menu bar. With the menu bar icon hidden the
     /// window is the only way back to Facet, so it opens; so it does when Facet quits with its
-    /// last window, which closing this one would be.
+    /// last window, which closing this one would be. A .torrent file or a link Facet was started
+    /// with has its sheet on this window, so it stays.
     func closeMainAtStart() {
-        guard let general = Core.now("settings")?["general"], general["startMinimized"].bool == true,
+        guard torrents.isEmpty, captures.isEmpty, videos.isEmpty, batches.isEmpty, models.isEmpty,
+            let general = Core.now("settings")?["general"], general["startMinimized"].bool == true,
             general["hideTrayIcon"].bool != true, general["closeToTray"].bool != false
         else { return }
         NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true }?.close()
@@ -40,20 +59,24 @@ extension Store {
 
     /// "Show a download's window when it starts", as Prism does it: once for each time it starts,
     /// so a window the user closed stays closed, at most three at once, and none for a model's
-    /// files, which have their own window. A finished download's window closes.
+    /// files, which have their own window. A finished or deleted download's window closes; one
+    /// the user opened is the user's to close.
     func showDetailsWhenStarted(_ item: DownloadItem) {
         guard item.status.isActive else {
-            if shownDetails.remove(item.id) != nil, item.status == .completed { closeDetails?(item.id) }
+            if shownDetails.remove(item.id) != nil, item.status == .completed || item.trashed { closeDetails?(item.id) }
             return
         }
         let general = settings["general"]
         let main = NSApp.windows.first { $0.isVisible && $0.identifier?.rawValue.hasPrefix("main") == true }
         guard let showDetails, general["showProgressWindow"].bool == true, !shownDetails.contains(item.id),
+            !openDetails.contains(item.id),
             item.queueId != "huggingface",
             !(general["progressWindowInBackgroundOnly"].bool == true && main?.isMiniaturized == false),
-            NSApp.windows.count(where: { $0.isVisible && $0.identifier?.rawValue.hasPrefix("details") == true }) < 3
+            openDetails.count < 3
         else { return }
         shownDetails.insert(item.id)
+        // Counted from now on: many downloads start in one moment, before a window is on screen.
+        openDetails.insert(item.id)
         showDetails(item.id)
     }
 

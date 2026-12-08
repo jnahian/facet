@@ -372,6 +372,8 @@ mod tests {
     fn commands() {
         let dir = tempfile::tempdir().unwrap();
         unsafe { std::env::set_var(prism_core::paths::DATA_DIR_ENV, dir.path()) };
+        // `tool_status` asks each tool for its version: none of this machine's are found.
+        unsafe { std::env::set_var("PATH", dir.path()) };
         assert!(prism_start(ignore).is_null());
 
         let queues = call(

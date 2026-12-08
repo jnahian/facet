@@ -446,12 +446,14 @@ private struct YtdlpUpdate: View {
             Text(version)
             Text(result)
         }
-        .task { await read() }
+        // Again when the path below changes: the row is about the copy in use.
+        .task(id: Store.shared.settings["video"]["ytdlpPath"].string) { await read() }
     }
 
     private func read() async {
         let tool = try? await Core.invoke("tool_status", returning: JSONValue.self)["ytDlp"]
-        version = tool?["version"].string.map { "Version \($0)" } ?? "Not installed yet"
+        version = tool?["version"].string.map { "Version \($0)" }
+            ?? (tool?["source"].string == "missing" ? "Not installed yet" : "Version unknown")
     }
 }
 
