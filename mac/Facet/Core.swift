@@ -36,6 +36,14 @@ enum Core {
         DispatchQueue.main.async { MainActor.assumeIsolated { Core.handler?(event) } }
     }
 
+    /// A command's answer at once, for what the app must know before its first window shows.
+    /// It blocks, so only for a command that reads what the core has in memory.
+    static func now(_ command: String) -> JSONValue? {
+        let raw = prism_invoke(command, "{}")!
+        defer { prism_free(raw) }
+        return try? JSONDecoder().decode(Reply<JSONValue>.self, from: Data(bytes: raw, count: strlen(raw))).ok
+    }
+
     @MainActor @discardableResult
     static func invoke<T: Decodable & Sendable>(
         _ command: String, _ args: [String: Any] = [:], returning: T.Type = Ignored.self

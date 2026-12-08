@@ -47,6 +47,13 @@ final class Store {
     @ObservationIgnored var showMain: () -> Void = {}
     /// Opens the Tools window, for the panels that are no SwiftUI scene.
     @ObservationIgnored var showTools: () -> Void = {}
+    /// Open and close a download's Details window (set with `showMain`).
+    @ObservationIgnored var showDetails: ((String) -> Void)?
+    @ObservationIgnored var closeDetails: ((String) -> Void)?
+    /// The downloads whose window opened by itself when they started.
+    @ObservationIgnored var shownDetails: Set<String> = []
+    /// The downloads with a Details window on screen, or about to be.
+    @ObservationIgnored var openDetails: Set<String> = []
     @ObservationIgnored private var sound: NSSound?
     /// When the current burst of "Download complete" / "Download failed" notifications began,
     /// and how many it has: at most three in ten seconds, as hundreds of files can finish at once.
@@ -75,6 +82,11 @@ final class Store {
             self.settings = boot.settings
             self.grabberProjects = boot.grabberProjects
             self.upsert(boot.items)
+            // "Keep yt-dlp up to date": Facet's own copy, once there is one. Videos work without the check.
+            if boot.settings["video"]["autoUpdate"].bool == true,
+                (try? await Core.invoke("tool_status", returning: JSONValue.self))?["ytDlp"]["source"].string == "managed" {
+                _ = try? await Core.invoke("update_ytdlp")
+            }
         }
         #if !DEBUG
         // Self-heal browser integration on every start (cheap, idempotent).
@@ -115,6 +127,7 @@ final class Store {
             items[item.id] = item
             // Live progress belongs to a running download only.
             if !item.status.isActive { progress[item.id] = nil }
+            showDetailsWhenStarted(item)
         }
     }
 
@@ -173,6 +186,7 @@ final class Store {
             for id in ids {
                 items[id] = nil
                 progress[id] = nil
+                if shownDetails.remove(id) != nil { closeDetails?(id) }
             }
         case .progress(let list):
             for p in list where items[p.id] != nil { progress[p.id] = p }

@@ -17,6 +17,12 @@ struct DetailsView: View {
     }
 
     var body: some View {
+        window
+            .onAppear { store.openDetails.insert(id) }
+            .onDisappear { store.openDetails.remove(id) }
+    }
+
+    @ViewBuilder private var window: some View {
         if let item = store.items[id] {
             content(item, Row(item: item, progress: store.progress[id]))
                 // The Downloads menu acts on this download; it reads it from what has the keyboard.

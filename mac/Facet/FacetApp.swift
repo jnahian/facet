@@ -99,11 +99,12 @@ private func menuBarIcon(_ name: String) -> NSImage {
 /// window for the store (a download from the browser arrives with the window closed).
 private struct MenuBarLabel: View {
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismissWindow) private var dismissWindow
     private var store = Store.shared
 
     var body: some View {
         Image(nsImage: menuBarIcon(store.isDownloading ? "menubar-downloading" : "menubar-idle"))
-            .onAppear { store.openMain(with: openWindow) }
+            .onAppear { store.openMain(with: openWindow, dismissWindow) }
     }
 }
 
@@ -129,6 +130,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     func applicationDidFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = self
         Store.shared.start()
+        Store.shared.closeMainAtStart()
         Store.shared.followSettings()
         Store.shared.followMenuBarMenu()
         _ = updates

@@ -132,6 +132,8 @@ fn invoke(app: &App, cmd: &str, a: &Value) -> Result<Value, String> {
     let _rt = app.rt.enter();
     match cmd {
         "bootstrap" => ok(core.bootstrap()),
+        // Read before the first window shows ("Start without the window").
+        "settings" => ok(core.settings()),
         // Opens the "Download File" dialog for an address typed or pasted by the user.
         "add_url" => {
             let url = arg::<String>(a, "url")?.trim().to_string();
@@ -283,6 +285,9 @@ fn invoke(app: &App, cmd: &str, a: &Value) -> Result<Value, String> {
         "restore_items" => ok(core.restore_items(&arg::<Vec<String>>(a, "ids")?)),
         "empty_trash" => ok(app.rt.block_on(core.empty_trash()).map_err(err)?),
         "update_settings" => ok(core.update_settings(&a["patch"]).map_err(err)?),
+        // yt-dlp's version and where it comes from, and the check for a newer one.
+        "tool_status" => ok(app.rt.block_on(core.tool_status())),
+        "update_ytdlp" => ok(app.rt.block_on(core.update_ytdlp()).map_err(err)?),
         "upsert_queue" => {
             let queues = core.upsert_queue(arg(a, "queue")?).map_err(err)?;
             core.arm_wake_timers();
@@ -367,6 +372,8 @@ mod tests {
     fn commands() {
         let dir = tempfile::tempdir().unwrap();
         unsafe { std::env::set_var(prism_core::paths::DATA_DIR_ENV, dir.path()) };
+        // `tool_status` asks each tool for its version: none of this machine's are found.
+        unsafe { std::env::set_var("PATH", dir.path()) };
         assert!(prism_start(ignore).is_null());
 
         let queues = call(
@@ -403,6 +410,9 @@ mod tests {
         let settings = call("update_settings", json!({"patch": {"downloads": {"maxSimultaneous": 2}}}));
         assert_eq!(settings["ok"]["downloads"]["maxSimultaneous"], 2);
         assert_eq!(settings["ok"]["downloads"]["defaultConnections"], 8);
+        // What the app reads before its first window shows, and before it updates yt-dlp.
+        assert_eq!(call("settings", json!({}))["ok"]["general"]["startMinimized"], false);
+        assert!(call("tool_status", json!({}))["ok"]["ytDlp"]["source"].is_string());
 
         // A video page typed in opens the video window instead of the file dialog.
         let page = "https://www.youtube.com/watch?v=aqz-KE-bpKQ";
