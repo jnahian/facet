@@ -13,6 +13,8 @@ permissions:
 jobs:
   proof:
     name: ${{ matrix.crate }}
+    # Facet: Prism's proofs stay in Prism's repository.
+    if: github.repository == 'FortoGraphy/prism-download-manager'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
