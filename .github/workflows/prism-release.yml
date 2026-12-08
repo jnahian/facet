@@ -1,0 +1,57 @@
+name: Prism release
+
+# Facet's own. When Prism publishes a release that main does not have yet, this pushes the
+# release's commit as the branch prism-<version> and opens a pull request to merge it.
+# Merge that pull request with a merge commit, never a squash: main must contain Prism's
+# commits, or the next run sees the release as missing and the next merge conflicts.
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pull-request:
+    runs-on: ubuntu-latest
+    env:
+      # A personal access token for this repository with Contents, Pull requests and
+      # Workflows set to read and write. GITHUB_TOKEN will not do: it may not push Prism's
+      # changes to workflow files, and CI does not run on the pull requests it opens.
+      GH_TOKEN: ${{ secrets.PRISM_SYNC_TOKEN }}
+      PRISM: FortoGraphy/prism-download-manager
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.PRISM_SYNC_TOKEN }}
+      - name: Open a pull request for a new release
+        run: |
+          tag=$(gh api "repos/$PRISM/releases/latest" --jq .tag_name)
+          version=${tag#v}
+          branch=prism-$version
+
+          # Prism's tags stay out of this repository: Facet's releases are v* tags too.
+          git fetch --no-tags "https://github.com/$PRISM" "refs/tags/$tag"
+          commit=$(git rev-parse 'FETCH_HEAD^{commit}')
+
+          if git merge-base --is-ancestor "$commit" HEAD; then
+            echo "Prism $version is in main already."
+            exit 0
+          fi
+          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+            echo "The branch $branch exists already."
+            exit 0
+          fi
+
+          git push origin "$commit:refs/heads/$branch"
+          gh pr create --base main --head "$branch" --title "Merge Prism $version" --body "Prism $version: https://github.com/$PRISM/releases/tag/$tag
+
+          Merge with a merge commit, not a squash. If GitHub shows conflicts, merge by hand:
+
+              git fetch origin
+              git merge origin/$branch -m \"Merge Prism $version\"
+
+          Then build the app and look before pushing: the Swift app has no tests."
