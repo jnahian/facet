@@ -124,6 +124,8 @@ fn ok<T: serde::Serialize>(v: T) -> Result<Value, String> {
     serde_json::to_value(v).map_err(|e| e.to_string())
 }
 
+// A command with nothing to answer answers null: `ok(())`.
+#[allow(clippy::unit_arg)]
 fn invoke(app: &App, cmd: &str, a: &Value) -> Result<Value, String> {
     let core = &app.core;
     let err = |e: anyhow::Error| format!("{e:#}");

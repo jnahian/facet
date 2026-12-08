@@ -22,7 +22,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-latest, macos-15]
+        # Facet: a Mac app, so only the macOS job runs outside Prism's repository.
+        os: ${{ fromJSON(github.repository == 'FortoGraphy/prism-download-manager' && '["ubuntu-22.04", "windows-latest", "macos-15"]' || '["macos-15"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
