@@ -32,7 +32,7 @@ struct SettingsView: View {
 }
 
 private enum SettingsPage: String, CaseIterable, Identifiable {
-    case general, downloads, network, browser, sounds, shortcuts
+    case general, downloads, network, browser, video, sounds, automation, shortcuts
 
     var id: Self { self }
 
@@ -42,7 +42,9 @@ private enum SettingsPage: String, CaseIterable, Identifiable {
         case .downloads: "Downloads"
         case .network: "Network"
         case .browser: "Browser"
+        case .video: "Video"
         case .sounds: "Sounds"
+        case .automation: "MCP & CLI"
         case .shortcuts: "Shortcuts"
         }
     }
@@ -53,7 +55,9 @@ private enum SettingsPage: String, CaseIterable, Identifiable {
         case .downloads: "arrow.down"
         case .network: "network"
         case .browser: "puzzlepiece.extension.fill"
+        case .video: "play.rectangle.fill"
         case .sounds: "speaker.wave.2.fill"
+        case .automation: "terminal.fill"
         case .shortcuts: "keyboard.fill"
         }
     }
@@ -64,7 +68,9 @@ private enum SettingsPage: String, CaseIterable, Identifiable {
         case .downloads: .blue
         case .network: .indigo
         case .browser: .orange
+        case .video: .red
         case .sounds: .pink
+        case .automation: .green
         case .shortcuts: .purple
         }
     }
@@ -75,7 +81,9 @@ private enum SettingsPage: String, CaseIterable, Identifiable {
         case .downloads: DownloadSettings()
         case .network: NetworkSettings()
         case .browser: BrowserSettings()
+        case .video: VideoSettings()
         case .sounds: SoundSettings()
+        case .automation: AutomationSettings()
         case .shortcuts: ShortcutSettings()
         }
     }
@@ -230,6 +238,17 @@ private struct NetworkSettings: View {
                     Field(title: "Not for these hosts", value: store.list("proxy", "bypass"))
                 }
             }
+            Section("Torrents") {
+                Field(title: "Extra trackers", value: store.list("connection", "torrentTrackers"), prompt: "Added to every torrent")
+            }
+            Section("Hugging Face") {
+                let server = store.string("huggingFace", "endpoint")
+                Field(
+                    title: "Server", value: Binding { server.wrappedValue } set: { server.wrappedValue = $0.trimmingCharacters(in: .whitespaces) },
+                    prompt: "huggingface.co")
+                Text("A copy such as https://hf-mirror.com, for places where Hugging Face is blocked")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
         }
     }
 }
@@ -243,13 +262,107 @@ private struct BrowserSettings: View {
                 Toggle("Take over downloads from the browser", isOn: store.bool("capture", "enabled"))
                 Toggle("Ask where to save each one", isOn: store.bool("general", "showCaptureDialog"))
                 Toggle("Don't ask for files that have a category", isOn: store.bool("general", "skipDialogForCategorized"))
+                Toggle(isOn: store.bool("downloads", "autoStart")) {
+                    Text("Start downloads from the browser at once")
+                    Text("The ones Facet doesn't ask about. Off: they wait in the list")
+                }
+                Picker(selection: store.string("capture", "bypassKey")) {
+                    Text("Option").tag("alt")
+                    Text("Control").tag("ctrl")
+                    Text("Shift").tag("shift")
+                    Text("None").tag("none")
+                } label: {
+                    Text("Key that leaves a download to the browser")
+                    Text("Hold it while clicking the link")
+                }
+            }
+            Section {
                 Toggle("Show the Download button on videos", isOn: store.bool("capture", "videoButton"))
+                if store.settings["capture"]["videoButton"].bool ?? true {
+                    Picker("Button", selection: store.string("capture", "videoButtonStyle")) {
+                        Text("Download, with its label").tag("full")
+                        Text("Small and round").tag("compact")
+                    }
+                }
             }
             Section {
                 NumberField(title: "Leave files smaller than this to the browser (KB)", value: store.int("capture", "minSizeKb"))
                 Field(title: "File types", value: store.list("capture", "extensions"))
+                Field(title: "MIME types", value: store.list("capture", "mimeTypes"))
                 Field(title: "Never from these sites", value: store.list("capture", "excludedSites"))
             }
+        }
+    }
+}
+
+private struct VideoSettings: View {
+    private var store = Store.shared
+
+    var body: some View {
+        Form {
+            Section {
+                Picker(selection: store.string("video", "preferredCodec")) {
+                    Text("Automatic").tag("")
+                    Text("AV1").tag("av1")
+                    Text("VP9").tag("vp9")
+                    Text("H.264").tag("h264")
+                } label: {
+                    Text("Preferred codec")
+                    Text("When a video comes in several codecs at the same quality")
+                }
+                Toggle(isOn: store.bool("video", "accelerate")) {
+                    Text("Download over several connections")
+                    Text("Facet downloads the direct formats itself, then ffmpeg joins them")
+                }
+                Toggle(isOn: store.bool("video", "numberPlaylistVideos")) {
+                    Text("Number playlist videos")
+                    Text("Each file name starts with the video's place in the playlist: 01 - Title")
+                }
+                Picker(selection: store.string("video", "cookiesFromBrowser")) {
+                    Text("None").tag("")
+                    ForEach(["chrome", "edge", "firefox", "brave", "opera", "vivaldi"], id: \.self) { Text($0.capitalized).tag($0) }
+                } label: {
+                    Text("Cookies from browser")
+                    Text("For videos that need you to be signed in")
+                }
+            }
+            Section("Tools") {
+                Field(title: "yt-dlp", value: store.string("video", "ytdlpPath"), prompt: "Facet's own")
+                Field(title: "ffmpeg", value: store.string("video", "ffmpegPath"), prompt: "Facet's own")
+            }
+        }
+    }
+}
+
+/// AI agents and scripts reach Facet through the helper program in the app, once this is on.
+private struct AutomationSettings: View {
+    private var store = Store.shared
+    private let host = Bundle.main.url(forAuxiliaryExecutable: "prism-native-host")?.path ?? "prism-native-host"
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle(isOn: store.bool("automation", "enabled")) {
+                    Text("Let AI agents and scripts use Facet")
+                    Text("They can add downloads, follow them, and pause, resume or take them off the list. Files are never deleted.")
+                }
+            }
+            Section("AI agents (MCP)") {
+                code("Claude Code", "claude mcp add facet -- \"\(host)\" mcp")
+                code("Other agents", "{ \"mcpServers\": { \"facet\": { \"command\": \"\(host)\", \"args\": [\"mcp\"] } } }")
+            }
+            Section("Command line") {
+                code("Program", host)
+                code("Examples", ["add https://example.com/file.zip --wait", "list --status active", "limit 2M", "help commands"]
+                    .map { "prism-native-host \($0)" }.joined(separator: "\n"))
+            }
+        }
+    }
+
+    private func code(_ title: String, _ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+            Text(text).font(.callout.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
         }
     }
 }
