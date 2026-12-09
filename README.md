@@ -145,7 +145,7 @@ crates/prism-video        yt-dlp / ffmpeg management, quality choices, muxing
 crates/prism-torrent      BitTorrent / magnet
 crates/prism-native-host  browser ↔ app bridge (native messaging) and browser registration
 extension/               the browser extension: Prism's source, built as Facet Download Manager
-app/, site/               Prism's Tauri app and website, kept from upstream
+app/                      Prism's Tauri app, kept from upstream
 ```
 
 How the engine works: [ARCHITECTURE.md](ARCHITECTURE.md). Building and testing the extension:
