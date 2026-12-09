@@ -12,10 +12,16 @@ fork of Prism. macOS 14 or later, Apple Silicon only.
   The extension's build turns "Prism" into "Facet" in the strings and HTML (`extension/build.mjs`);
   do not rename in the source.
 - Facet's own code is `mac/`, `crates/prism-ffi`, `scripts/release-mac.sh` and the Facet parts of
-  `extension/` (its build, its look). `app/` (Tauri and React) and `site/` are Prism's and are not
-  shipped by Facet: leave them alone unless asked.
-- `BUILD.md`, `CONTRIBUTING.md`, `ARCHITECTURE.md` and `docs/` are Prism's and describe Windows,
-  Linux and the Tauri app. For Facet, `README.md` is the guide.
+  `extension/` (its build, its look). `app/` (Tauri and React) is Prism's and is not shipped by
+  Facet: leave it alone unless asked. It stays because the app bundles `app/public/sounds`, and
+  `packaging/` stays because the workspace build checks the files `tauri.conf.json` names there.
+- Facet removed Prism's `site/`, `marketing/`, `design/`, `fuzz/` and most of `docs/` (it keeps
+  `docs/screenshots/facet/` and `docs/guide/browser-extension.md`). A Prism merge brings them back:
+  changed files as modify/delete conflicts, new files without a word. Before committing a merge,
+  delete what came back:
+  `git rm -r -q --ignore-unmatch site marketing design fuzz && git ls-files docs | grep -vE '^docs/(screenshots/facet/|guide/browser-extension\.md$)' | xargs git rm -q`
+- `BUILD.md`, `CONTRIBUTING.md` and `ARCHITECTURE.md` are Prism's and describe Windows, Linux and
+  the Tauri app. For Facet, `README.md` is the guide.
 - `gh` picks the upstream repo by default here: pass `--repo jnahian/facet`.
 
 ## Layout
