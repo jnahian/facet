@@ -71,7 +71,7 @@ targets:
         SWIFT_VERSION: "6.0"
         SWIFT_OBJC_BRIDGING_HEADER: Facet/Bridge.h
         LIBRARY_SEARCH_PATHS: $(SRCROOT)/../target/release
-        OTHER_LDFLAGS: -lprism_ffi -liconv -framework Security -framework SystemConfiguration -framework CoreGraphics
+        OTHER_LDFLAGS: -lprism_ffi -liconv -lc++ -framework Security -framework SystemConfiguration -framework CoreGraphics
         ARCHS: arm64
         ENABLE_USER_SCRIPT_SANDBOXING: NO
         CODE_SIGN_IDENTITY: "-"

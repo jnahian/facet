@@ -5,7 +5,7 @@
 use prism_core::events::{CaptureSource, CoreEvent};
 use prism_core::ipc::IpcHandler;
 use prism_core::manager::{CaptureDecision, Core, CoreOptions, NewItem, StartMode, VideoDecision};
-use prism_core::model::{DownloadItem, ItemKind, Queue, Status};
+use prism_core::model::{DownloadItem, ItemKind, PostAction, Queue, Status};
 use prism_core::settings::ConflictAction;
 use prism_testserver::{HlsFixture, ServerConfig, TestServer, expected_sha256, sha256_hex};
 use std::path::{Path, PathBuf};
@@ -412,6 +412,7 @@ async fn browser_messages_follow_protocol() {
         .await;
     assert_eq!(hello["ok"], true);
     assert_eq!(hello["protocol"], 1);
+    assert_eq!(hello["language"], "");
     assert!(
         hello["settings"]["extensions"]
             .as_array()
@@ -419,6 +420,14 @@ async fn browser_messages_follow_protocol() {
             .iter()
             .any(|e| e == "ZIP")
     );
+    core.update_settings(&serde_json::json!({"general": {"language": "fa"}}))
+        .unwrap();
+    let hello_fa = core
+        .handle(
+            serde_json::json!({"id": "1b", "type": "hello", "protocol": 1, "browser": "chrome"}),
+        )
+        .await;
+    assert_eq!(hello_fa["language"], "fa");
 
     let mut rx = core.subscribe();
     let url = server.url("/file/pkg.zip?size=200000&seed=5");
@@ -459,6 +468,64 @@ async fn browser_messages_follow_protocol() {
         .await;
     assert_eq!(unknown["ok"], false);
     assert_eq!(unknown["error"]["code"], "bad_request");
+}
+
+/// "Capture only with the key" (#191): the hello reply carries it, an extension that knows it
+/// says how it decided, and a capture from an older extension (which takes every download) stays
+/// in the browser. "Download with Prism" is the user's own pick and is never turned away.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hold_to_capture_leaves_an_older_extensions_captures_to_the_browser() {
+    let server = TestServer::start(ServerConfig::default()).await.unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let core = core_in(tmp.path()).await;
+    let hello = |id: &str| serde_json::json!({"id": id, "type": "hello", "protocol": 1, "browser": "chrome"});
+    assert_eq!(
+        core.handle(hello("1")).await["settings"]["holdToCapture"],
+        false
+    );
+    core.update_settings(&serde_json::json!({"capture": {"holdToCapture": true}}))
+        .unwrap();
+    assert_eq!(
+        core.handle(hello("2")).await["settings"]["holdToCapture"],
+        true
+    );
+
+    let url = server.url("/file/pkg.zip?size=1000&seed=1");
+    let download = |id: &str, extra: serde_json::Value| {
+        let mut m = serde_json::json!({"id": id, "type": "download", "url": url, "method": "GET", "filename": "pkg.zip"});
+        for (k, v) in extra.as_object().unwrap() {
+            m[k] = v.clone();
+        }
+        m
+    };
+    // 1.3.x: no holdToCapture field.
+    let old = core
+        .handle(download("3", serde_json::json!({"source": "capture"})))
+        .await;
+    assert_eq!(old["ok"], true, "{old}");
+    assert_eq!(old["accepted"], false);
+    assert_eq!(old["reason"], "holdToCapture");
+    // 1.4.0 with the key held: taken.
+    let held = core
+        .handle(download(
+            "4",
+            serde_json::json!({"source": "capture", "holdToCapture": true}),
+        ))
+        .await;
+    assert_eq!(held["accepted"], true, "{held}");
+    // The context menu is never turned away.
+    let menu = core
+        .handle(download("5", serde_json::json!({"source": "contextMenu"})))
+        .await;
+    assert_eq!(menu["accepted"], true, "{menu}");
+    // With no key there is nothing to hold: the setting is off.
+    core.update_settings(&serde_json::json!({"capture": {"bypassKey": "none"}}))
+        .unwrap();
+    let no_key = core
+        .handle(download("6", serde_json::json!({"source": "capture"})))
+        .await;
+    assert_eq!(no_key["accepted"], true, "{no_key}");
+    core.shutdown().await;
 }
 
 /// Picking a quality from the video panel (a sniffed stream or a probed format) must open the
@@ -997,7 +1064,8 @@ async fn copied_links_go_quietly_into_the_list() {
 
 /// #14 (softpedia.com): a browser download behind a bot check, or answered with a web page
 /// instead of the `.exe`, is left to the browser (`accepted: false`: the extension lets the
-/// browser carry on) and nothing is added; a normal one is taken over as before, and the
+/// browser carry on) and nothing is added; so is one the page makes in the browser (wormhole.app's
+/// service worker), which Prism gets a 404 for. A normal one is taken over as before, and the
 /// Download File dialog already knows the size from that first try.
 #[tokio::test]
 async fn browser_downloads_only_a_browser_can_get_are_left_to_it() {
@@ -1022,6 +1090,9 @@ async fn browser_downloads_only_a_browser_can_get_are_left_to_it() {
             ),
             // A plain 403 for a link the browser itself just got: only the browser is let in.
             (server.url("/status/403"), "Nero-8.3.2.1.exe"),
+            // Nothing there for Prism: the file is made in the browser, or the link was used up.
+            (server.url("/status/404"), "Wormhole.zip"),
+            (server.url("/status/410"), "once.zip"),
         ] {
             let reply = core.handle(msg(url, name)).await;
             assert_eq!(reply["ok"], true, "{reply}");
@@ -1039,12 +1110,12 @@ async fn browser_downloads_only_a_browser_can_get_are_left_to_it() {
             left += 1;
         }
     }
-    assert_eq!(left, 6);
+    assert_eq!(left, 10);
 
-    // Other answers are Prism's to show, as before (the dialog explains a 404).
-    let reply = core
-        .handle(msg(server.url("/status/404"), "gone.zip"))
-        .await;
+    // "Download with Prism" has no browser download to keep: the dialog explains the 404.
+    let mut menu = msg(server.url("/status/404"), "gone.zip");
+    menu["source"] = "contextMenu".into();
+    let reply = core.handle(menu).await;
     assert_eq!(reply["accepted"], true, "{reply}");
 
     // A normal download: taken over, and the dialog has the size right away.
@@ -1056,6 +1127,97 @@ async fn browser_downloads_only_a_browser_can_get_are_left_to_it() {
         .unwrap();
     assert!(!info.probing);
     assert_eq!(info.size, Some(200_000));
+    core.shutdown().await;
+}
+
+/// #426: Firefox doesn't always tell the extension a download's size, so the app checks "Minimum
+/// size" too, once it has tried the link.
+#[tokio::test]
+async fn small_browser_downloads_stay_in_the_browser() {
+    let server = TestServer::start(ServerConfig::default()).await.unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let core = core_in(tmp.path()).await;
+    core.update_settings(&serde_json::json!({"capture": {"minSizeKb": 60 * 1024}}))
+        .unwrap();
+    let msg = |size: u64, source: &str| {
+        let url = server.url(&format!("/file/a{size}.zip?size={size}&seed=1&throttle=1M"));
+        serde_json::json!({
+            "id": "1", "type": "download", "url": url, "filename": "a.zip",
+            "method": "GET", "source": source,
+        })
+    };
+    let small = core.handle(msg(5 << 20, "capture")).await;
+    assert_eq!(small["ok"], true, "{small}");
+    assert_eq!(small["accepted"], false, "{small}");
+    assert!(core.bootstrap().items.is_empty(), "nothing added");
+    // Large enough, and "Download with Prism" on a small file: taken.
+    let large = core.handle(msg(61 << 20, "capture")).await;
+    assert_eq!(large["accepted"], true, "{large}");
+    let asked = core.handle(msg(5 << 20, "contextMenu")).await;
+    assert_eq!(asked["accepted"], true, "{asked}");
+    core.shutdown().await;
+}
+
+/// #440: a list of links asks their servers for the sizes the page didn't give; the size comes
+/// along to the download. #443: adding makes a sound, once for the whole list, when it's on.
+#[tokio::test]
+async fn links_added_together_show_their_sizes() {
+    use prism_core::events::BatchEntry;
+    let server = TestServer::start(ServerConfig::default()).await.unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let core = core_in(tmp.path()).await;
+    let one = server.url("/file/one.zip?size=70000&seed=1");
+    let two = server.url("/file/two.bin?size=90000&seed=2");
+    let gone = server.url("/status/404");
+    let entry = |url: &str, size| BatchEntry {
+        url: url.into(),
+        size,
+        ..Default::default()
+    };
+    let video = "https://www.youtube.com/watch?v=aaaaaaaaaaa";
+    let batch = core.open_batch(
+        "Links".into(),
+        None,
+        vec![
+            entry(&one, None),
+            entry(&two, Some(5)),
+            entry(&gone, None),
+            entry(video, None),
+        ],
+    );
+    assert_eq!(core.batch_link_size(&batch.id, &one).await, Some(70_000));
+    // What the page said stays; a server that has nothing, a video's page and an address that
+    // isn't in the list say nothing.
+    assert_eq!(core.batch_link_size(&batch.id, &two).await, Some(5));
+    assert_eq!(core.batch_link_size(&batch.id, &gone).await, None);
+    assert_eq!(core.batch_link_size(&batch.id, video).await, None);
+    let other = server.url("/file/other.bin?size=1&seed=1");
+    assert_eq!(core.batch_link_size(&batch.id, &other).await, None);
+    assert_eq!(core.batch_link_size("gone", &one).await, None);
+
+    core.update_settings(&serde_json::json!({"sounds": {"onAdded": true}}))
+        .unwrap();
+    let mut rx = core.subscribe();
+    let items = core
+        .confirm_batch(prism_core::manager::BatchDecision {
+            id: batch.id.clone(),
+            urls: vec![one.clone(), two.clone()],
+            save_dir: None,
+            mode: StartMode::Later,
+            names: Default::default(),
+        })
+        .unwrap();
+    assert_eq!(
+        items.iter().find(|i| i.url == one).unwrap().size,
+        Some(70_000)
+    );
+    let mut sounds = 0;
+    while let Ok(e) = rx.try_recv() {
+        if matches!(&e, CoreEvent::PlaySound { kind } if kind == "added") {
+            sounds += 1;
+        }
+    }
+    assert_eq!(sounds, 1);
     core.shutdown().await;
 }
 
@@ -1888,4 +2050,410 @@ async fn agents_and_scripts_control_prism_once_allowed() {
         core.control(json!({"type": "stats"})).await["statistics"]["total"]["files"],
         1
     );
+
+    // Sites hidden from the statistics (PR #380) are hidden from agents' totals too, and come
+    // back when taken off the list.
+    let stats = core.statistics().unwrap();
+    core.update_settings(&json!({"hiddenStatisticsSites": [stats.hosts[0].key]}))
+        .unwrap();
+    assert_eq!(core.statistics().unwrap().total.files, 0);
+    assert_eq!(
+        core.control(json!({"type": "stats"})).await["statistics"]["total"]["files"],
+        0
+    );
+    core.update_settings(&json!({"hiddenStatisticsSites": []}))
+        .unwrap();
+    assert_eq!(core.statistics().unwrap(), stats);
+}
+
+/// Waits until the download's archive is no longer being extracted.
+async fn wait_archive(core: &Core, id: &str) -> prism_core::manager::ArchiveNote {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            if let Some(note) = core
+                .item(id)
+                .as_ref()
+                .and_then(prism_core::manager::archive_note)
+                && note.state != prism_core::manager::ArchiveState::Extracting
+            {
+                return note;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the extraction never finished")
+}
+
+fn write_zip(path: &Path, password: Option<&str>) {
+    use std::io::Write;
+    let mut w = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+    let mut opts = zip::write::SimpleFileOptions::default();
+    if let Some(p) = password {
+        opts = opts.with_aes_encryption(zip::AesMode::Aes256, p);
+    }
+    w.start_file("inside/readme.txt", opts).unwrap();
+    w.write_all(b"hello").unwrap();
+    w.finish().unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn archives_extract_and_are_deleted_only_when_everything_came_out() {
+    use prism_core::manager::ArchiveState;
+    let server = TestServer::start(ServerConfig::default()).await.unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let core = core_in(tmp.path()).await;
+    core.update_settings(&serde_json::json!({
+        "archives": {"autoExtract": true, "deleteAfter": true},
+    }))
+    .unwrap();
+    let mut rx = core.subscribe();
+
+    // Not really a ZIP (random bytes): it fails, and the file stays.
+    let bad = core
+        .add_items(
+            vec![NewItem {
+                url: server.url("/file/broken.zip?size=4000&seed=2"),
+                ..Default::default()
+            }],
+            StartMode::Now,
+        )
+        .unwrap();
+    let path = wait_completed(&mut rx, &bad[0].id).await;
+    let note = wait_archive(&core, &bad[0].id).await;
+    assert_eq!(note.state, ArchiveState::Failed);
+    assert_eq!(note.reason.as_deref(), Some("damaged"));
+    assert!(path.is_file());
+    assert!(!tmp.path().join("dl").join("broken").exists());
+
+    // A real one, encrypted: no saved password fits, so it waits for one and stays.
+    write_zip(&path, Some("letmein"));
+    let out = core.extract_item(&bad[0].id, None, false).await.unwrap();
+    assert_eq!(out.reason.as_deref(), Some("needsPassword"));
+    assert_eq!(
+        prism_core::manager::archive_note(&core.item(&bad[0].id).unwrap())
+            .unwrap()
+            .state,
+        ArchiveState::NeedsPassword
+    );
+    assert!(path.is_file());
+    let wrong = core
+        .extract_item(&bad[0].id, Some("nope".into()), true)
+        .await
+        .unwrap();
+    assert_eq!(wrong.reason.as_deref(), Some("needsPassword"));
+    assert!(core.settings().archives.passwords.is_empty());
+
+    // The right password, remembered: extracted, then the archive deleted.
+    let out = core
+        .extract_item(&bad[0].id, Some("letmein".into()), true)
+        .await
+        .unwrap();
+    let folder = out.folder.expect("extracted");
+    assert_eq!(folder, tmp.path().join("dl").join("broken"));
+    assert_eq!(
+        std::fs::read(folder.join("inside").join("readme.txt")).unwrap(),
+        b"hello"
+    );
+    assert!(!path.exists(), "deleted after a full extraction");
+    let note = prism_core::manager::archive_note(&core.item(&bad[0].id).unwrap()).unwrap();
+    assert_eq!(note.state, ArchiveState::Extracted);
+    assert!(note.deleted);
+    assert_eq!(core.settings().archives.passwords, ["letmein"]);
+    // Never written to the diagnostics.
+    let diag = tmp.path().join("diag.zip");
+    core.export_diagnostics(&diag).unwrap();
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(&diag).unwrap()).unwrap();
+    for i in 0..zip.len() {
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut zip.by_index(i).unwrap(), &mut text).unwrap();
+        assert!(!text.contains("letmein"), "{text}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn finished_files_open_only_when_asked_and_never_programs() {
+    let server = TestServer::start(ServerConfig::default()).await.unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let core = core_in(tmp.path()).await;
+    core.update_settings(&serde_json::json!({
+        "downloads": {"openWhenFinished": true, "openTypes": ["pdf", "exe"]},
+    }))
+    .unwrap();
+    let mut rx = core.subscribe();
+    let add = |name: &str, open: Option<bool>| NewItem {
+        url: server.url(&format!("/file/{name}?size=2000&seed=4")),
+        open_when_finished: open,
+        ..Default::default()
+    };
+    let items = core
+        .add_items(
+            vec![
+                // By the setting.
+                add("report.pdf", None),
+                // Unticked in its window.
+                add("other.pdf", Some(false)),
+                // Listed and ticked, but a program.
+                add("setup.exe", Some(true)),
+                // Ticked for a type the setting doesn't list.
+                add("song.mp3", Some(true)),
+                // Not listed.
+                add("notes.txt", None),
+            ],
+            StartMode::Now,
+        )
+        .unwrap();
+    let mut done = std::collections::HashSet::new();
+    let mut opened = Vec::new();
+    tokio::time::timeout(Duration::from_secs(60), async {
+        // Every download finishes; an OpenFile comes right after its Completed.
+        while done.len() < items.len() || opened.len() < 2 {
+            match rx.recv().await {
+                Ok(CoreEvent::Completed(i)) => {
+                    done.insert(i.id);
+                }
+                Ok(CoreEvent::OpenFile { id, path }) => {
+                    assert!(done.contains(&id), "opened before it finished");
+                    assert!(path.is_file());
+                    opened.push(id);
+                }
+                Ok(CoreEvent::Failed(i)) => panic!("{} failed: {:?}", i.file_name, i.error),
+                _ => {}
+            }
+        }
+        // Nothing else opens.
+        while let Ok(Ok(ev)) = tokio::time::timeout(Duration::from_millis(300), rx.recv()).await {
+            assert!(!matches!(ev, CoreEvent::OpenFile { .. }), "{ev:?}");
+        }
+    })
+    .await
+    .expect("timed out");
+    opened.sort();
+    let mut expected = vec![items[0].id.clone(), items[3].id.clone()];
+    expected.sort();
+    assert_eq!(opened, expected);
+    // The window's choice is kept with the download.
+    assert_eq!(
+        prism_core::manager::open_choice(&core.item(&items[1].id).unwrap()),
+        Some(false)
+    );
+    assert_eq!(
+        prism_core::manager::open_choice(&core.item(&items[0].id).unwrap()),
+        None
+    );
+}
+
+/// #392, #433: two rows with the same file name (the first try failed, then the link was added
+/// again). Deleting the failed row with its files deleted the file the other one was writing, and
+/// its download ended at 100% with "The system cannot find the file specified".
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn deleting_a_failed_row_leaves_its_twins_files_alone() {
+    let server = TestServer::start(ServerConfig::default()).await.unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let core = core_in(tmp.path()).await;
+    let mut rx = core.subscribe();
+    let size = 6 << 20;
+    let add = |url: String| {
+        let new = NewItem {
+            url,
+            ..Default::default()
+        };
+        core.add_items(vec![new], StartMode::Now).unwrap()[0]
+            .id
+            .clone()
+    };
+    let mut failed = Vec::new();
+    for _ in 0..3 {
+        let id = add(server.url("/missing/same.iso"));
+        wait_event(&mut rx, 30, |ev| match ev {
+            CoreEvent::Failed(item) if item.id == id => Some(()),
+            _ => None,
+        })
+        .await;
+        assert_eq!(core.item(&id).unwrap().file_name, "same.iso");
+        failed.push(id);
+    }
+    let twin = add(server.url(&format!("/file/same.iso?size={size}&seed=41&throttle=1M")));
+    wait_downloaded(&core, &twin, 1 << 20).await;
+    let part = tmp.path().join("dl").join("same.iso.prismpart");
+    assert!(part.exists());
+    // With its files, and without them (which still cleans up what's unfinished).
+    core.delete_items(&failed[..1], true, true).await.unwrap();
+    assert!(part.exists());
+    core.delete_items(&failed[1..2], false, true).await.unwrap();
+    assert!(part.exists());
+    let path = wait_completed(&mut rx, &twin).await;
+    assert_eq!(path, tmp.path().join("dl").join("same.iso"));
+    // The finished file belongs to the row that downloaded it.
+    core.delete_items(&failed[2..], true, true).await.unwrap();
+    assert_eq!(sha256_file(&path), expected_sha256(41, size));
+    core.delete_items(&[twin], true, true).await.unwrap();
+    assert!(!path.exists());
+}
+
+/// "Download again" while it runs: the old job's end must not take the new job off the list, nor
+/// its file away.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn downloading_again_while_it_runs_finishes() {
+    let server = TestServer::start(ServerConfig::default()).await.unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let core = core_in(tmp.path()).await;
+    let mut rx = core.subscribe();
+    let size = 6 << 20;
+    let new = NewItem {
+        url: server.url(&format!("/file/twice.iso?size={size}&seed=42&throttle=1M")),
+        ..Default::default()
+    };
+    let id = core.add_items(vec![new], StartMode::Now).unwrap()[0]
+        .id
+        .clone();
+    for _ in 0..4 {
+        wait_downloaded(&core, &id, 256 << 10).await;
+        core.redownload(&id).unwrap();
+    }
+    wait_downloaded(&core, &id, 1 << 20).await;
+    assert!(
+        core.item_details(&id).unwrap().progress.is_some(),
+        "the list knows it is running"
+    );
+    let path = wait_completed(&mut rx, &id).await;
+    assert_eq!(sha256_file(&path), expected_sha256(42, size));
+    let left = std::fs::read_dir(tmp.path().join("dl")).unwrap().count();
+    assert_eq!(left, 1, "nothing unfinished stays behind");
+}
+
+/// Whether the action for the end ran (here: exiting Prism) since the last call.
+fn exit_asked(rx: &mut broadcast::Receiver<CoreEvent>) -> bool {
+    let mut asked = false;
+    loop {
+        match rx.try_recv() {
+            Ok(e) => asked |= matches!(e, CoreEvent::ExitRequested),
+            Err(broadcast::error::TryRecvError::Lagged(_)) => {}
+            Err(_) => return asked,
+        }
+    }
+}
+
+/// "When everything finishes" (#467): once, after the last download, never after a pause.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_action_for_the_end_waits_for_every_download() {
+    let server = TestServer::start(ServerConfig::default()).await.unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let core = core_in(tmp.path()).await;
+    let new = |name: &str, size: u32| NewItem {
+        url: server.url(&format!("/file/{name}?size={size}&seed=3&throttle=1048576")),
+        ..Default::default()
+    };
+    let mut rx = core.subscribe();
+    core.set_when_done(PostAction::Exit);
+    // A download of a queue's or a command's kind isn't offered here.
+    core.set_when_done(PostAction::Command("x".into()));
+    assert_eq!(core.when_done(), PostAction::None);
+    core.set_when_done(PostAction::Exit);
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert!(!exit_asked(&mut rx), "nothing has finished yet");
+
+    // Paused by hand: nothing happens.
+    let paused = core
+        .add_items(vec![new("paused.bin", 40 << 20)], StartMode::Now)
+        .unwrap()[0]
+        .id
+        .clone();
+    wait_downloaded(&core, &paused, 64 * 1024).await;
+    core.pause_items(std::slice::from_ref(&paused));
+    wait_paused(&core, &paused).await;
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert!(!exit_asked(&mut rx), "a pause is not the end");
+    assert_eq!(core.when_done(), PostAction::Exit);
+
+    let items = core
+        .add_items(
+            vec![new("short.bin", 100_000), new("long.bin", 3 << 20)],
+            StartMode::Now,
+        )
+        .unwrap();
+    let status = |i: usize| core.item(&items[i].id).unwrap().status;
+    let mut fired = false;
+    for _ in 0..300 {
+        let running = status(1) != Status::Completed;
+        fired = exit_asked(&mut rx);
+        if fired {
+            assert!(!running, "it waits for the last one");
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(fired);
+    assert_eq!(core.when_done(), PostAction::None, "once only");
+    core.shutdown().await;
+}
+
+/// "Remove finished downloads: right away" (#492): a few seconds later, not the ones a window
+/// shows or that are kept, and never the files.
+#[tokio::test]
+async fn finished_downloads_leave_the_list_right_away_when_asked() {
+    let server = TestServer::start(ServerConfig::default()).await.unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let core = core_in(tmp.path()).await;
+    let new = |name: &str| NewItem {
+        url: server.url(&format!("/file/{name}?size=4000&seed=2")),
+        ..Default::default()
+    };
+    let items = core
+        .add_items(vec![new("goes.bin"), new("shown.bin")], StartMode::Now)
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(60), async {
+        while items
+            .iter()
+            .any(|i| core.item(&i.id).unwrap().status != Status::Completed)
+        {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the downloads finish");
+    let path = core.item(&items[0].id).unwrap().path();
+    assert_eq!(core.remove_just_finished(|_| false).await, 0, "off");
+    core.update_settings(&serde_json::json!({"general": {"removeFinishedAtOnce": true}}))
+        .unwrap();
+    assert_eq!(core.remove_just_finished(|_| false).await, 0, "too soon");
+    tokio::time::sleep(Duration::from_secs(16)).await;
+    let shown = items[1].id.clone();
+    assert_eq!(
+        core.remove_old_finished().await,
+        0,
+        "it can't see the windows"
+    );
+    assert_eq!(core.remove_just_finished(|id| id == shown).await, 1);
+    let left = core.bootstrap().items;
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].id, shown);
+    assert!(path.exists(), "files are never touched");
+    core.shutdown().await;
+}
+
+/// #478: "Start with the limiter off".
+#[tokio::test]
+async fn the_limiter_starts_off_when_asked() {
+    let tmp = tempfile::tempdir().unwrap();
+    for (asked, on) in [(false, true), (true, false)] {
+        let core = core_in(tmp.path()).await;
+        core.update_settings(&serde_json::json!({"downloads": {
+            "speedLimiterEnabled": true, "speedLimit": 500_000, "limiterOffOnStart": asked,
+        }}))
+        .unwrap();
+        core.shutdown().await;
+        drop(core);
+        let core = Core::start(CoreOptions {
+            data_dir: tmp.path().join("data"),
+            ipc: false,
+            clipboard: false,
+        })
+        .await
+        .unwrap();
+        let d = core.settings().downloads;
+        assert_eq!(d.speed_limiter_enabled, on);
+        assert_eq!(d.speed_limit, 500_000, "the limit itself stays");
+        core.shutdown().await;
+    }
 }

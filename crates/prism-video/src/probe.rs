@@ -48,7 +48,7 @@ pub fn global_args(tools: &ToolPaths, opts: &VideoOptions, url: &str) -> Vec<Str
             .and_then(|u| u.host_str().map(str::to_string));
         a.push("--proxy".into());
         // An empty proxy is yt-dlp's "connect directly" (#262).
-        if host.is_some_and(|h| crate::proxy_bypassed(&h, &opts.proxy_bypass)) {
+        if host.is_some_and(|h| crate::skips_proxy(&h, &opts.proxy_bypass, &opts.proxy_only)) {
             a.push(String::new());
         } else {
             a.push(p.clone());
@@ -102,6 +102,22 @@ pub fn context_args(
         a.push(format!("{k}:{v}"));
     }
     a
+}
+
+/// `url` as yt-dlp's extractors know it. bilibili's English pages (`bilibili.com/en/video/…`)
+/// show the same video as `/video/…`, but yt-dlp only reads the latter and falls back to its
+/// generic reader, which finds no formats.
+pub fn extractor_url(url: &str) -> String {
+    if let Ok(mut u) = url::Url::parse(url)
+        && let Some(host) = u.host_str()
+        && (host == "bilibili.com" || host.ends_with(".bilibili.com"))
+        && let Some(rest) = u.path().strip_prefix("/en/")
+    {
+        let path = format!("/{rest}");
+        u.set_path(&path);
+        return u.into();
+    }
+    url.into()
 }
 
 /// Probe-specific arguments (`-J`, flat playlists).
@@ -288,6 +304,18 @@ pub(crate) fn redirect_url(json: &str) -> Option<String> {
     None
 }
 
+/// yt-dlp only says "ffmpeg exited with code 251"; the reason is in ffmpeg's own output before
+/// it (#483). Its first complaint is the cause, later ones only follow from it. Lines with an
+/// address are left out: it can hold a token.
+fn ffmpeg_reason(output: &[String]) -> Option<&str> {
+    output.iter().map(|l| l.trim()).find(|l| {
+        let m = l.to_ascii_lowercase();
+        (m.starts_with("error ") || (m.starts_with('[') && !m.starts_with("[download]")))
+            && (m.contains("error") || m.contains("failed"))
+            && !m.contains("://")
+    })
+}
+
 /// Run a yt-dlp download job, streaming progress; returns the final file path. `part_length`:
 /// the job cuts a part this many seconds long, whose progress comes from ffmpeg
 /// (see [`PartProgress`]).
@@ -379,11 +407,16 @@ pub(crate) async fn run_job(
         st = sp.child.wait() => st?,
     };
     if !status.success() {
-        let message = errors
+        let mut message = errors
             .last()
             .cloned()
             .or_else(|| tail.last().cloned())
             .unwrap_or_else(|| "unknown error".into());
+        if message.contains("ffmpeg exited with code")
+            && let Some(reason) = ffmpeg_reason(&tail)
+        {
+            message = format!("{message}: {reason}");
+        }
         return Err(VideoError::ToolFailed {
             tool: Tool::YtDlp,
             code: status.code(),
@@ -404,7 +437,65 @@ pub(crate) async fn run_job(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn bilibili_english_pages_become_the_video_page() {
+        assert_eq!(
+            extractor_url("https://www.bilibili.com/en/video/BV1k9WX6JEj7/?spm_id_from=x"),
+            "https://www.bilibili.com/video/BV1k9WX6JEj7/?spm_id_from=x"
+        );
+        for same in [
+            "https://www.bilibili.com/video/BV1k9WX6JEj7/",
+            "https://www.bilibili.com/en",
+            "https://example.com/en/video/1",
+        ] {
+            assert_eq!(extractor_url(same), same);
+        }
+    }
+
     use super::*;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_failed_part_says_what_ffmpeg_said() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("yt-dlp");
+        std::fs::write(
+            &exe,
+            "#!/bin/sh\n\
+             echo '[tls] error:0A000086:SSL routines::certificate verify failed' >&2\n\
+             echo 'Error opening input: Input/output error' >&2\n\
+             echo 'ERROR: ffmpeg exited with code 251' >&2\n\
+             exit 1\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let err = run_job(&exe, vec![], Some(9.0), tx, CancellationToken::new())
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("ffmpeg exited with code 251: [tls] error:0A000086"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn ffmpeg_reason_is_its_first_complaint_without_addresses() {
+        let lines = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let out = lines(&[
+            "[download] Destination: My failed error.mp4",
+            "[https] error reading https://cdn.example.com/v.mp4?token=secret",
+            "[tls] error:0A000086:SSL routines::certificate verify failed",
+            "Error opening input: Input/output error",
+        ]);
+        assert_eq!(
+            ffmpeg_reason(&out),
+            Some("[tls] error:0A000086:SSL routines::certificate verify failed")
+        );
+        assert_eq!(ffmpeg_reason(&lines(&["  Duration: N/A", "size=0"])), None);
+    }
 
     #[test]
     fn linkedin_posts_are_read_without_the_session() {

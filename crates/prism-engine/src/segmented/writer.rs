@@ -13,6 +13,7 @@
 //! bytes that are not durably on disk.
 
 use std::fs::File;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
@@ -41,10 +42,16 @@ enum Msg {
         sync: bool,
         reply: oneshot::Sender<Result<Vec<SegmentState>, EngineError>>,
     },
+    RestartSingle {
+        reply: oneshot::Sender<Result<(), EngineError>>,
+    },
     Close {
         /// Every byte is written: the file can stop being sparse.
         complete: bool,
-        reply: oneshot::Sender<Result<(), EngineError>>,
+        /// Where the finished file should be. If it isn't there any more (another program
+        /// deleted it), its data is saved next to it and the reply says where.
+        place: Option<PathBuf>,
+        reply: oneshot::Sender<Result<Option<PathBuf>, EngineError>>,
     },
     /// The file is about to be deleted: drop what's buffered and close it without syncing.
     Discard { reply: oneshot::Sender<()> },
@@ -171,14 +178,51 @@ impl Writer {
         rx.await.map_err(|_| self.closed_error())?
     }
 
+    /// Discards the previous attempt before restarting a non-resumable stream.
+    pub(crate) async fn restart_single(&self) -> Result<(), EngineError> {
+        let (reply, rx) = oneshot::channel();
+        self.sender()?
+            .send(Msg::RestartSingle { reply })
+            .map_err(|_| self.closed_error())?;
+        rx.await.map_err(|_| self.closed_error())?
+    }
+
     /// Flushes, fsyncs, closes the file and joins the thread. Further submits fail. `complete`
     /// is for a finished download only (see [`storage::finish_file`]).
     pub(crate) async fn close(&self, complete: bool) -> Result<(), EngineError> {
+        self.close_at(complete, None).await.map(|_| ())
+    }
+
+    /// [`Writer::close`] for a finished download whose part file is `part`. When another program
+    /// deleted that file meanwhile (a cleaner, an antivirus), the data is still there as long as
+    /// the file is open: it is saved again instead of being lost at 100% (#392, #433). Returns
+    /// where the file is when it couldn't get its name back.
+    pub(crate) async fn finish(&self, part: &Path) -> Result<Option<PathBuf>, EngineError> {
+        let Some(saved) = self.close_at(true, Some(part.to_path_buf())).await? else {
+            return Ok(None);
+        };
+        match storage::rename_no_replace(&saved, part) {
+            Ok(true) => Ok(None),
+            _ => Ok(Some(saved)),
+        }
+    }
+
+    async fn close_at(
+        &self,
+        complete: bool,
+        place: Option<PathBuf>,
+    ) -> Result<Option<PathBuf>, EngineError> {
         let Ok(tx) = self.sender() else {
-            return self.error().map_or(Ok(()), Err);
+            return self.error().map_or(Ok(None), Err);
         };
         let (reply, rx) = oneshot::channel();
-        let sent = tx.send(Msg::Close { complete, reply }).is_ok();
+        let sent = tx
+            .send(Msg::Close {
+                complete,
+                place,
+                reply,
+            })
+            .is_ok();
         drop(tx);
         self.tx.lock().expect("writer tx lock").take();
         let result = if sent {
@@ -274,14 +318,34 @@ impl WriterThread {
                     });
                     let _ = reply.send(r);
                 }
-                Ok(Msg::Close { complete, reply }) => {
+                Ok(Msg::RestartSingle { reply }) => {
+                    self.pending.clear();
+                    let r = self.check().and_then(|()| {
+                        self.file.set_len(0).map_err(|e| self.fail(&e))?;
+                        self.table.reset_single();
+                        Ok(())
+                    });
+                    let _ = reply.send(r);
+                }
+                Ok(Msg::Close {
+                    complete,
+                    place,
+                    reply,
+                }) => {
                     self.flush_all();
                     let r = self.check().and_then(|()| {
                         self.file.sync_all().map_err(|e| self.fail(&e))?;
+                        if let Some(path) = place.filter(|p| storage::is_deleted(&self.file, p)) {
+                            tracing::warn!(
+                                "another program deleted {}; saving the finished download again",
+                                path.display()
+                            );
+                            return storage::save_again(&self.file, &path).map(Some);
+                        }
                         if complete {
                             storage::finish_file(&self.file);
                         }
-                        Ok(())
+                        Ok(None)
                     });
                     let _ = reply.send(r);
                     return;
@@ -427,6 +491,48 @@ mod tests {
             .is_err()
         );
         assert_eq!(std::fs::read(&path).unwrap(), data);
+    }
+
+    #[tokio::test]
+    async fn restart_single_discards_previous_attempt() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("single.prismpart");
+        let file = storage::create_part_file(&path, None, false).unwrap();
+        let table = Arc::new(SegmentTable::new(None, 1 << 20, false));
+        let budget = Arc::new(Semaphore::new(1 << 20));
+        let writer = Writer::spawn(file, table.clone(), budget.clone(), 1 << 20, 4096).unwrap();
+        let (assignment, _) = table.acquire(0, false).unwrap();
+        let previous = Bytes::from_static(b"longer previous response");
+        let previous_len = previous.len();
+        let permit = writer.reserve(previous_len).await.unwrap();
+        table.advance(assignment.seg, 0, 0, previous_len as u64);
+        writer
+            .submit(0, assignment.seg, 0, previous, permit)
+            .unwrap();
+        assert_eq!(
+            writer.flush(false).await.unwrap()[0].pos,
+            previous_len as u64
+        );
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), previous_len as u64);
+
+        let buffered = Bytes::from_static(b"still buffered");
+        let buffered_len = buffered.len();
+        let permit = writer.reserve(buffered_len).await.unwrap();
+        table.advance(assignment.seg, 0, previous_len as u64, buffered_len as u64);
+        writer
+            .submit(0, assignment.seg, previous_len as u64, buffered, permit)
+            .unwrap();
+        writer.restart_single().await.unwrap();
+        assert_eq!(writer.flush(false).await.unwrap()[0].pos, 0);
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), 0);
+        assert_eq!(budget.available_permits(), 1 << 20);
+
+        let next = Bytes::from_static(b"new");
+        let permit = writer.reserve(next.len()).await.unwrap();
+        table.advance(assignment.seg, 0, 0, next.len() as u64);
+        writer.submit(0, assignment.seg, 0, next, permit).unwrap();
+        writer.close(true).await.unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), b"new");
     }
 
     /// A cancelled-and-deleted download: buffered data is dropped, the budget comes back, and the

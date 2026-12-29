@@ -1,7 +1,7 @@
 // Types mirroring prism-core (serde camelCase). Keep in sync with
 // crates/prism-core/src/{model,settings,events}.rs.
 
-export type ItemKind = "http" | "ftp" | "hls" | "dash" | "video" | "torrent";
+export type ItemKind = "http" | "ftp" | "hls" | "dash" | "video" | "torrent" | "received";
 export type Status =
   | "idle"
   | "queued"
@@ -61,6 +61,32 @@ export interface DownloadItem {
   mirrors: string[];
   grabberProject?: string | null;
   media?: MediaInfo | null;
+  /** How it was fetched; also what became of its archive (`archive`, #339) and the download
+   * window's "Open when finished" (`openWhenFinished`, #391). */
+  request?: { archive?: ArchiveNote; openWhenFinished?: boolean } | null;
+}
+
+/** What became of a finished archive's extraction (Settings › Downloads › Archives, #339). */
+export interface ArchiveNote {
+  state: "extracting" | "extracted" | "needsPassword" | "waiting" | "failed";
+  /** The folder the files went into. */
+  folder?: string;
+  /** Why it failed or waits: "missingParts", "damaged", "noSpace", "tooBig", "unsupported", "io", "interrupted". */
+  reason?: string;
+  /** The error, or the parts still missing (English). */
+  detail?: string;
+  /** Entries left out (links, paths outside the folder). */
+  skipped?: number;
+  /** The archive was deleted after extracting. */
+  deleted?: boolean;
+}
+
+/** What "Extract" answers: the folder, or why not (`reason` as in ArchiveNote, or "needsPassword" / "busy"). */
+export interface ExtractOutcome {
+  folder?: string | null;
+  reason?: string | null;
+  detail?: string | null;
+  skipped: number;
 }
 
 export interface Progress {
@@ -110,6 +136,8 @@ export interface PeerInfo {
 export interface TorrentDetails {
   pieces?: TorrentPieces | null;
   peers: PeerInfo[];
+  /** Peers the torrent knows of, connected or not (shown in brackets, like other clients). */
+  known?: number;
 }
 
 export interface Category {
@@ -198,6 +226,7 @@ export type GrabberEvent =
 
 export type Theme = "system" | "dark" | "light";
 export type ConflictAction = "ask" | "rename" | "overwrite";
+export type Calendar = "jalali" | "gregorian";
 
 export interface Settings {
   general: {
@@ -211,16 +240,23 @@ export interface Settings {
     showProgressWindow: boolean;
     progressWindowInBackgroundOnly: boolean;
     showCompletionDialog: boolean;
+    completionWindowInBackgroundOnly: boolean;
+    /** Not for downloads in a queue (#479). */
+    noCompletionWindowForQueues?: boolean;
     notifications: boolean;
     confirmDelete: boolean;
     useTrash: boolean;
     checkUpdates: boolean;
     /** UI language code ("en", "cs", …); "" = the system's language. */
     language: string;
+    /** Calendar used for dates and date pickers when the UI language is Persian. */
+    calendar?: Calendar;
     /** Finished downloads whose file was deleted from the computer leave the list. */
     removeDeletedFiles: boolean;
     /** Finished downloads leave the list after this many days (0 = never, #224). */
     removeFinishedAfterDays?: number;
+    /** They leave the list a few seconds after they finish (#492). */
+    removeFinishedAtOnce?: boolean;
     /** macOS: no Dock icon while Prism waits in the menu bar. */
     hideDockIcon: boolean;
   };
@@ -236,6 +272,11 @@ export interface Settings {
     motion: "system" | "full" | "reduced";
     reduceTransparency: boolean;
     windowMaterial: boolean;
+    /** The system's title bar and frame instead of Prism's (#236). */
+    systemTitleBar?: boolean;
+    /** Lightweight mode (#396): no glass, window material, shadows or animations, for older
+     *  graphics cards and slow PCs. Missing in settings from before 1.4.0. */
+    lightweight?: boolean;
     visibleColumns: string[];
     /** Just the download list: no sidebar, details pane or tips. */
     compactView: boolean;
@@ -244,10 +285,15 @@ export interface Settings {
     startView?: "all" | "unfinished";
     /** Toolbar buttons hidden in Settings › Appearance (ids from `TOOLBAR_TOOLS`). */
     hiddenTools?: string[];
+    /** Sidebar sections hidden in Settings › Appearance (ids from `SIDEBAR_SECTIONS`). */
+    hiddenSidebar?: string[];
     /** Interface size in percent (#86), see `lib/zoom.ts`. */
     uiScale?: number;
+    /** The name of an installed font for the interface (#475); empty is Prism's own. */
+    uiFont?: string;
   };
   downloads: {
+    secondaryAction: SecondaryDownloadAction;
     defaultDir: string;
     useCategoryFolders: boolean;
     defaultConnections: number;
@@ -257,6 +303,8 @@ export interface Settings {
     maxSimultaneous: number;
     speedLimit: number;
     speedLimiterEnabled: boolean;
+    /** Prism starts with the limiter off (#478). */
+    limiterOffOnStart?: boolean;
     /** Limits offered by the status bar's Limit menu, fastest first. */
     speedPresets?: number[];
     /** Start again what was running when Prism closed (#213). */
@@ -266,6 +314,20 @@ export interface Settings {
     verifyChecksums: boolean;
     autoStart: boolean;
     useServerTimestamp: boolean;
+    /** Windows' Mark of the Web on finished files (#348). */
+    markOfTheWeb: boolean;
+    /** Open a finished file of a type in `openTypes` with its app (#391). */
+    openWhenFinished: boolean;
+    /** Extensions without dots ("pdf"). Programs and scripts never open (lib/openTypes.ts). */
+    openTypes: string[];
+  };
+  /** Extracting finished archives (#339, #345). */
+  archives: {
+    autoExtract: boolean;
+    /** Delete the archive once every file in it was extracted. */
+    deleteAfter: boolean;
+    /** Tried in this order for encrypted archives. */
+    passwords: string[];
   };
   connection: {
     userAgent: string;
@@ -275,6 +337,11 @@ export interface Settings {
     maxConnectionsPerHost: number;
     /** Trackers added to every torrent next to its own (#175). */
     torrentTrackers?: string[];
+    torrentPort?: number;
+    torrentFolder?: string;
+    torrentWatch?: string;
+    /** Torrents save their files without a folder of their own (#487). */
+    torrentNoFolder?: boolean;
   };
   proxy: {
     mode: "none" | "system" | "http" | "socks5";
@@ -282,14 +349,24 @@ export interface Settings {
     username: string;
     password: string;
     bypass: string[];
+    /** Only the sites in `onlyFor` use the proxy (#486). */
+    onlyListed?: boolean;
+    onlyFor?: string[];
+    /** A SOCKS5 proxy carries the torrents' peer connections too (#363). */
+    torrents: boolean;
   };
   capture: {
     enabled: boolean;
     extensions: string[];
     mimeTypes: string[];
     excludedSites: string[];
+    /** The sites whose cookies and sign-in headers come along from the browser (#268). */
+    browserSession?: "all" | "sites" | "off";
+    sessionSites?: string[];
     minSizeKb: number;
     bypassKey: "alt" | "ctrl" | "shift" | "none";
+    /** Invert the key (#191): the browser keeps every download unless the key is held while clicking. */
+    holdToCapture: boolean;
     videoButton: boolean;
     /** The extension's button on videos: the "Download" pill or a small round Prism icon (#215). */
     videoButtonStyle?: "full" | "compact";
@@ -300,6 +377,8 @@ export interface Settings {
     onComplete: boolean;
     onFailed: boolean;
     onQueueDone: boolean;
+    /** When a download is added to the list (#443). */
+    onAdded?: boolean;
     volume: number;
     /** "classic", a built-in complete-<id>, or "custom" for customComplete. */
     completeSound: string;
@@ -307,10 +386,18 @@ export interface Settings {
     customComplete: string;
     customFailed: string;
     customQueue: string;
+    customAdded?: string;
   };
   clipboard: { monitor: boolean; ask: boolean };
   /** AI agents (MCP) and scripts may control Prism (#232); missing in settings from before 1.3.0. */
   automation?: { enabled: boolean };
+  /** Notes from Prism's authors (1.4.0); missing in settings from before. */
+  announcements?: { enabled: boolean; seen: string[] };
+  /** Prism Send (1.4.0): files and text to nearby devices; missing in settings from before. */
+  send?: { alias: string; folder: string; addToList: boolean; favourites: { fingerprint: string; alias: string }[]; pin: string; fast: boolean };
+  /** Sites left out of the statistics, with their subdomains (PR #380); missing in settings from
+   *  before 1.4.0, so read it with `?? []`. */
+  hiddenStatisticsSites?: string[];
   grabber: { defaultDepth: number; maxPages: number; concurrentRequests: number; respectRobots: boolean };
   antivirus: {
     enabled: boolean;
@@ -327,6 +414,9 @@ export interface Settings {
     /** "av1", "vp9", "h264", or "" for Prism's usual order (#152). */
     preferredCodec?: string;
     container: string;
+    /** Finished .ts and .mkv files become .mp4, without encoding again (#437). */
+    remuxToMp4?: boolean;
+    removeAfterRemux?: boolean;
     audioFormat: string;
     embedSubtitles: boolean;
     /** Also keep the subtitles as files next to the video (#108). */
@@ -344,6 +434,8 @@ export interface Settings {
     fileTemplate: string;
     /** Start playlist videos' file names with their position ("01 - Title"). */
     numberPlaylistVideos: boolean;
+    /** A playlist's videos in a folder named after it (#375). */
+    playlistFolder?: boolean;
   };
   /** Models from Hugging Face. */
   huggingFace: {
@@ -432,6 +524,7 @@ export interface VideoCapture {
 }
 
 export type StartMode = { type: "now" } | { type: "later" } | { type: "queue"; queueId: string };
+export type SecondaryDownloadAction = Exclude<StartMode, { type: "now" }> | { type: "queuePicker" };
 
 /** Files and bytes of one day (`2026-12-02`), site or category (stats.rs). */
 export interface StatTotal {
@@ -475,6 +568,7 @@ export type CoreEvent =
   | { type: "completed"; payload: DownloadItem }
   | { type: "failed"; payload: DownloadItem }
   | { type: "queueFinished"; payload: { queue_id: string; name: string } }
+  | { type: "whenDoneChanged"; payload: PostAction }
   | { type: "postActionPending"; payload: { action: PostAction; seconds: number } }
   | { type: "playSound"; payload: { kind: string } }
   | { type: "notify"; payload: { title: string; body: string } }

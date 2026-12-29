@@ -21,14 +21,94 @@ pub struct Settings {
     pub clipboard: Clipboard,
     pub grabber: Grabber,
     pub antivirus: Antivirus,
+    /// Extracting finished archives (#339, #345).
+    pub archives: ArchiveSettings,
     pub video: Video,
     pub hugging_face: HuggingFace,
     /// AI agents (MCP) and scripts controlling Prism (#232).
     pub automation: Automation,
+    /// Prism Send: files and text to nearby devices.
+    pub send: SendSettings,
+    /// Notes from Prism's authors, shown now and then (`announcements.rs`).
+    pub announcements: AnnouncementSettings,
+    /// Sites left out of Settings › Statistics, with their subdomains (PR #380). Their history
+    /// is kept, and comes back when a site is taken off the list.
+    pub hidden_statistics_sites: Vec<String>,
     pub shortcuts: BTreeMap<String, String>,
     pub onboarding_done: bool,
     /// The app version whose "What's new" the user has seen ("" before 1.1.0).
     pub last_seen_version: String,
+}
+
+/// Announcements from Prism's authors.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AnnouncementSettings {
+    /// Prism asks for them and shows the new ones.
+    pub enabled: bool,
+    /// The ids of those already shown, newest last.
+    pub seen: Vec<String>,
+}
+
+impl Default for AnnouncementSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            seen: Vec::new(),
+        }
+    }
+}
+
+/// Prism Send: files and text to and from nearby devices on the same network. It listens only
+/// while its window is open.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SendSettings {
+    /// This device's name for the others ("" until a ready-made one is picked on first use).
+    pub alias: String,
+    /// Where received files go ("" = `Prism Send` in the download folder).
+    pub folder: String,
+    /// Received files also show up in the download list.
+    pub add_to_list: bool,
+    /// Devices whose files come in without asking.
+    pub favourites: Vec<SendFavourite>,
+    /// Asked of every sender when not empty.
+    pub pin: String,
+    /// Big files to another Prism go over several connections at once.
+    pub fast: bool,
+}
+
+impl Default for SendSettings {
+    fn default() -> Self {
+        Self {
+            alias: String::new(),
+            folder: String::new(),
+            add_to_list: true,
+            favourites: Vec::new(),
+            pin: String::new(),
+            fast: true,
+        }
+    }
+}
+
+impl SendSettings {
+    /// The folder received files go to.
+    pub fn receive_dir(&self, downloads: &Downloads) -> PathBuf {
+        if self.folder.trim().is_empty() {
+            downloads.default_dir.join("Prism Send")
+        } else {
+            PathBuf::from(self.folder.trim())
+        }
+    }
+}
+
+/// A device whose files are accepted without asking, known by its certificate.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SendFavourite {
+    pub fingerprint: String,
+    /// Its name when it was added (shown while it's away).
+    pub alias: String,
 }
 
 /// AI agents and scripts controlling Prism (#232): `prism-native-host mcp` (an MCP server) and
@@ -74,6 +154,11 @@ pub struct General {
     /// download shows there.
     pub progress_window_in_background_only: bool,
     pub show_completion_dialog: bool,
+    /// Only while the main window is closed or minimized (#224), like the progress window: with
+    /// the list on screen the finished download shows there, with a notification.
+    pub completion_window_in_background_only: bool,
+    /// Not for downloads that belong to a queue (#479): those finish with a notification.
+    pub no_completion_window_for_queues: bool,
     pub notifications: bool,
     pub confirm_delete: bool,
     /// Move deleted items to Trash (restorable) instead of forgetting them.
@@ -85,12 +170,25 @@ pub struct General {
     /// Finished downloads leave the list this many days after they finished (0 = never, #224);
     /// their files stay, and so do downloads kept with "Keep in list".
     pub remove_finished_after_days: u32,
-    /// UI language code ("en", "cs", "de", "el", "es", "fr", "it", "id", "ja", "pt", "ru", "tr", "vi", "zh", "ar"); empty =
+    /// Finished downloads leave the list a few seconds after they finish (#492), whatever the
+    /// number of days above says. The same downloads stay.
+    pub remove_finished_at_once: bool,
+    /// UI language code ("en", "cs", "de", "el", "es", "fa", "fr", "it", "id", "ja", "pl", "pt", "ru", "tr", "vi", "zh", "zh-TW", "ar"); empty =
     /// the system's language.
     pub language: String,
+    /// Calendar used for dates and date pickers when the UI language is Persian.
+    pub calendar: Calendar,
     /// macOS (#34): no Dock icon while Prism waits in the menu bar (it's back while the main
     /// window is open).
     pub hide_dock_icon: bool,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Calendar {
+    #[default]
+    Jalali,
+    Gregorian,
 }
 
 impl Default for General {
@@ -105,15 +203,28 @@ impl Default for General {
             show_progress_window: false,
             progress_window_in_background_only: false,
             show_completion_dialog: true,
+            completion_window_in_background_only: false,
+            no_completion_window_for_queues: false,
             notifications: true,
             confirm_delete: true,
             use_trash: true,
             check_updates: true,
             remove_deleted_files: false,
             remove_finished_after_days: 0,
+            remove_finished_at_once: false,
             language: String::new(),
+            calendar: Calendar::default(),
             hide_dock_icon: false,
         }
+    }
+}
+
+impl General {
+    /// Whether the main window opens when Prism starts. "Start minimized" and starting in the
+    /// background (autostart) keep it closed; a hidden tray icon is no reason to open it, since
+    /// starting Prism again brings the window back (single instance).
+    pub fn starts_with_main_window(&self, background: bool) -> bool {
+        !self.start_minimized && !background
     }
 }
 
@@ -159,6 +270,12 @@ pub struct Appearance {
     pub reduce_transparency: bool,
     /// Use the OS window material (Mica / vibrancy) behind the window.
     pub window_material: bool,
+    /// The system's own title bar and window frame instead of Prism's (#236). Not for the mini
+    /// window and the drop zone, which are small floating panels.
+    pub system_title_bar: bool,
+    /// Lightweight mode (#396), for older graphics cards and slow PCs: no glass, window material,
+    /// shadows or animations, whatever the settings above say. Off by default.
+    pub lightweight: bool,
     pub visible_columns: Vec<String>,
     /// Just the download list: no sidebar, details pane or tips (like a classic download manager).
     pub compact_view: bool,
@@ -169,15 +286,26 @@ pub struct Appearance {
     pub start_view: String,
     /// Toolbar buttons hidden in Settings › Appearance (#224, #222), by id ("model", "mini"…).
     pub hidden_tools: Vec<String>,
+    /// Sidebar sections hidden in Settings › Appearance (#224), by id ("queues", "tools",
+    /// "grabber"). Categories have their own setting, `show_categories`.
+    pub hidden_sidebar: Vec<String>,
     /// Interface size in percent (#86): every window's page is zoomed by it, apart from the
     /// system's display scaling. See [`Self::ui_zoom`].
     pub ui_scale: u32,
+    /// The name of an installed font for the interface (#475). Empty: Prism's own (Inter).
+    pub ui_font: String,
 }
 
 impl Appearance {
     /// The zoom of every window's page (#86): `ui_scale` as a factor, kept to 80–200 %.
     pub fn ui_zoom(&self) -> f64 {
         f64::from(self.ui_scale.clamp(80, 200)) / 100.0
+    }
+
+    /// Whether the OS material (Mica / vibrancy) goes behind the window: lightweight mode (#396)
+    /// turns it off.
+    pub fn material(&self) -> bool {
+        self.window_material && !self.lightweight
     }
 }
 
@@ -192,6 +320,8 @@ impl Default for Appearance {
             motion: MotionPref::System,
             reduce_transparency: false,
             window_material: true,
+            system_title_bar: false,
+            lightweight: false,
             visible_columns: [
                 "name", "size", "status", "progress", "speed", "eta", "added",
             ]
@@ -202,7 +332,9 @@ impl Default for Appearance {
             show_categories: true,
             start_view: "all".into(),
             hidden_tools: Vec::new(),
+            hidden_sidebar: Vec::new(),
             ui_scale: 100,
+            ui_font: String::new(),
         }
     }
 }
@@ -216,6 +348,22 @@ pub enum ConflictAction {
     Overwrite,
 }
 
+/// What the secondary button in a download dialog does.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum SecondaryDownloadAction {
+    #[default]
+    Later,
+    QueuePicker,
+    Queue {
+        queue_id: String,
+    },
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Downloads {
@@ -223,6 +371,7 @@ pub struct Downloads {
     pub default_dir: PathBuf,
     /// Put files into per-category sub-folders (Video, Music, ...).
     pub use_category_folders: bool,
+    pub secondary_action: SecondaryDownloadAction,
     pub default_connections: u8,
     pub max_connections: u8,
     pub conflict: ConflictAction,
@@ -233,6 +382,8 @@ pub struct Downloads {
     /// Global speed limit in bytes/s used when the limiter is switched on.
     pub speed_limit: u64,
     pub speed_limiter_enabled: bool,
+    /// Prism starts with the limiter off, even if it was on when it closed (#478).
+    pub limiter_off_on_start: bool,
     /// Limits offered by the status bar's Limit menu, fastest first.
     pub speed_presets: Vec<u64>,
     /// Start again what was downloading (or waiting in a queue) when Prism closed (#213).
@@ -245,6 +396,14 @@ pub struct Downloads {
     /// Give a finished file the server's date (HTTP Last-Modified, FTP MDTM) instead of the time of
     /// the download (#116).
     pub use_server_timestamp: bool,
+    /// Mark finished files as downloaded from the internet (Windows' Mark of the Web, #348).
+    pub mark_of_the_web: bool,
+    /// Open a finished file of a type in [`Self::open_types`] with its app (#391). The Download
+    /// File and Download Video windows can turn it on or off for one download.
+    pub open_when_finished: bool,
+    /// Extensions [`Self::open_when_finished`] opens ("pdf"), without dots. Programs and scripts
+    /// are never opened, whatever is here (see [`never_opens`]).
+    pub open_types: Vec<String>,
 }
 
 impl Default for Downloads {
@@ -252,6 +411,7 @@ impl Default for Downloads {
         Self {
             default_dir: crate::paths::default_download_dir(),
             use_category_folders: true,
+            secondary_action: SecondaryDownloadAction::default(),
             default_connections: 8,
             max_connections: 32,
             conflict: ConflictAction::Ask,
@@ -259,14 +419,91 @@ impl Default for Downloads {
             max_simultaneous: 0,
             speed_limit: 5 * 1024 * 1024,
             speed_limiter_enabled: false,
+            limiter_off_on_start: false,
             speed_presets: vec![10 << 20, 2 << 20, 256 << 10],
             continue_on_start: false,
             recent_dirs: Vec::new(),
             verify_checksums: true,
             auto_start: true,
             use_server_timestamp: false,
+            mark_of_the_web: true,
+            open_when_finished: false,
+            open_types: vec!["pdf".into()],
         }
     }
+}
+
+impl Downloads {
+    /// Whether "Open when finished" covers files named like `file_name`: on, its type listed, and
+    /// not a type that is never opened.
+    pub fn opens_type(&self, file_name: &str) -> bool {
+        let ext = extension(file_name);
+        self.open_when_finished
+            && !ext.is_empty()
+            && !never_opens(file_name)
+            && self
+                .open_types
+                .iter()
+                .any(|t| t.trim().trim_start_matches('.').eq_ignore_ascii_case(&ext))
+    }
+}
+
+/// File types "Open when finished" never opens (#391): programs, installers, scripts, shortcuts
+/// and anything else the system would run rather than show. The UI's list editor refuses them
+/// too (`app/src/lib/openTypes.ts` has the same list).
+#[rustfmt::skip]
+pub const NEVER_OPEN: &[&str] = &[
+    // Windows programs, installers and what runs them.
+    "exe", "com", "scr", "pif", "cpl", "msc", "msi", "msp", "mst", "msix", "msixbundle", "appx",
+    "appxbundle", "appinstaller", "application", "appref-ms", "gadget", "dll", "ocx", "sys", "drv",
+    "efi",
+    // Scripts and the shell.
+    "bat", "cmd", "ps1", "psm1", "psd1", "ps1xml", "psc1", "psc2", "vbs", "vbe", "js", "jse",
+    "wsf", "wsh", "wsc", "ws", "hta", "sct", "shb", "shs", "msh", "msh1", "msh2", "mshxml",
+    "msh1xml", "msh2xml", "py", "pyw", "pyc", "pyz", "pl", "rb", "php", "lua", "tcl", "jar",
+    "class", "sh", "bash", "zsh", "ksh", "csh", "fish", "command", "tool", "run", "bin", "out",
+    "elf", "so", "dylib",
+    // Shortcuts, settings and links that run something.
+    "lnk", "url", "website", "scf", "inf", "ins", "isp", "reg", "library-ms", "searchconnector-ms",
+    "settingcontent-ms", "diagcab", "xbap", "xll", "chm", "hlp", "desktop", "webloc", "inetloc",
+    "fileloc",
+    // macOS and Linux apps and installers.
+    "app", "dmg", "pkg", "mpkg", "prefpane", "kext", "workflow", "action", "scpt", "applescript",
+    "terminal", "deb", "rpm", "appimage", "flatpak", "flatpakref", "snap", "apk", "apks", "xapk",
+    // Disk images, which open by being mounted.
+    "iso", "img", "vhd", "vhdx",
+];
+
+/// Whether "Open when finished" must never open a file named like this (no type at all
+/// included: macOS runs such files in the Terminal).
+pub fn never_opens(file_name: &str) -> bool {
+    let ext = extension(file_name);
+    ext.is_empty() || NEVER_OPEN.contains(&ext.as_str())
+}
+
+/// The lower-case extension of a file name ("" for none).
+fn extension(file_name: &str) -> String {
+    let name = file_name
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(file_name)
+        .trim_end_matches(['.', ' ']);
+    match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() => ext.to_ascii_lowercase(),
+        _ => String::new(),
+    }
+}
+
+/// Settings › Downloads › Archives (#339, #345).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ArchiveSettings {
+    /// Extract a finished archive (ZIP, 7z, RAR, tar…) into a folder next to it.
+    pub auto_extract: bool,
+    /// Delete the archive once every file in it was extracted.
+    pub delete_after: bool,
+    /// Passwords tried, in this order, for encrypted archives.
+    pub passwords: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -294,6 +531,16 @@ pub struct Connection {
     /// Trackers added to every torrent next to its own (#175), as the user typed them; see
     /// [`Connection::extra_trackers`].
     pub torrent_trackers: Vec<String>,
+    /// The port other peers call Prism on (0 = Prism's own choice). Read when the torrent
+    /// session starts.
+    pub torrent_port: u16,
+    /// Where torrents are saved ("" = by category, like everything else, #456).
+    pub torrent_folder: String,
+    /// `.torrent` files that appear in this folder are added by themselves ("" = off, #419).
+    pub torrent_watch: String,
+    /// A torrent with several files saves them straight into its save folder instead of a folder
+    /// of its own (#487), unless something there already has one of their names.
+    pub torrent_no_folder: bool,
 }
 
 impl Connection {
@@ -322,6 +569,10 @@ impl Default for Connection {
             http_version: HttpVersion::Http1,
             max_connections_per_host: 0,
             torrent_trackers: Vec::new(),
+            torrent_port: 0,
+            torrent_folder: String::new(),
+            torrent_watch: String::new(),
+            torrent_no_folder: false,
         }
     }
 }
@@ -346,6 +597,23 @@ pub struct Proxy {
     pub password: String,
     /// Hosts that bypass the proxy (wildcards allowed).
     pub bypass: Vec<String>,
+    /// Only the hosts in [`Self::only_for`] use the proxy (#486).
+    pub only_listed: bool,
+    pub only_for: Vec<String>,
+    /// A SOCKS5 proxy carries the torrents' connections to peers too (#363). Read when the
+    /// torrent session starts.
+    pub torrents: bool,
+}
+
+impl Proxy {
+    /// The only hosts that use the proxy; empty = all of them.
+    pub fn only(&self) -> &[String] {
+        if self.only_listed {
+            &self.only_for
+        } else {
+            &[]
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -370,11 +638,27 @@ pub struct Capture {
     /// Do not capture files smaller than this (KiB, 0 = no minimum).
     pub min_size_kb: u64,
     pub bypass_key: BypassKey,
+    /// Invert the key (#191): the browser keeps every download unless the key is held on the click.
+    pub hold_to_capture: bool,
     pub video_button: bool,
     /// "full" (the "Download" pill) or "compact" (a small round Prism button, #215).
     pub video_button_style: String,
     /// Show the floating button only for videos at least this many seconds long (0 = always).
     pub video_min_duration_secs: u32,
+    /// The sites whose browser session Prism takes (#268): the cookies and the `Cookie` and
+    /// `Authorization` headers the extension sends along, for files that need you signed in.
+    pub browser_session: SessionSharing,
+    /// The sites for [`SessionSharing::Sites`], written like [`Self::excluded_sites`].
+    pub session_sites: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum SessionSharing {
+    #[default]
+    All,
+    Sites,
+    Off,
 }
 
 pub const DEFAULT_CAPTURE_EXTENSIONS: &[&str] = &[
@@ -386,6 +670,13 @@ pub const DEFAULT_CAPTURE_EXTENSIONS: &[&str] = &[
     "rpm", "sea", "sit", "sitx", "tar", "tgz", "tif", "tiff", "torrent", "wav", "webm", "wma",
     "wmv", "xz", "z", "zip", "zst",
 ];
+
+impl Capture {
+    /// "Capture only with the key" (#191) is in effect: with no key there is nothing to hold.
+    pub fn holds_to_capture(&self) -> bool {
+        self.hold_to_capture && self.bypass_key != BypassKey::None
+    }
+}
 
 impl Default for Capture {
     fn default() -> Self {
@@ -415,9 +706,12 @@ impl Default for Capture {
             ],
             min_size_kb: 0,
             bypass_key: BypassKey::Alt,
+            hold_to_capture: false,
             video_button: true,
             video_button_style: "full".into(),
             video_min_duration_secs: 0,
+            browser_session: SessionSharing::All,
+            session_sites: Vec::new(),
         }
     }
 }
@@ -429,6 +723,8 @@ pub struct Sounds {
     pub on_complete: bool,
     pub on_failed: bool,
     pub on_queue_done: bool,
+    /// When a download is added to the list (#443), off unless asked for.
+    pub on_added: bool,
     pub volume: f32,
     /// The "download complete" sound: "classic", one of the app's `complete-<id>.wav`, or
     /// "custom" for `custom_complete`.
@@ -438,6 +734,7 @@ pub struct Sounds {
     pub custom_complete: String,
     pub custom_failed: String,
     pub custom_queue: String,
+    pub custom_added: String,
 }
 
 /// Audio files a sound of one's own can be.
@@ -445,12 +742,13 @@ pub const SOUND_FILE_EXTENSIONS: &[&str] =
     &["wav", "mp3", "ogg", "oga", "flac", "m4a", "aac", "opus"];
 
 impl Sounds {
-    /// The user's own file for `kind` ("complete", "failed", "queue"), if one is set; for
+    /// The user's own file for `kind` ("complete", "failed", "queue", "added"), if one is set; for
     /// "complete", `complete_sound` (the setting, or another one being previewed) picks it.
     pub fn custom_file(&self, kind: &str, complete_sound: &str) -> Option<&str> {
         let f = match kind {
             "failed" => &self.custom_failed,
             "queue" => &self.custom_queue,
+            "added" => &self.custom_added,
             _ if complete_sound == "custom" => &self.custom_complete,
             _ => return None,
         };
@@ -464,6 +762,7 @@ impl Sounds {
                 &self.custom_complete,
                 &self.custom_failed,
                 &self.custom_queue,
+                &self.custom_added,
             ]
             .iter()
             .any(|f| f.as_str() == path)
@@ -477,11 +776,13 @@ impl Default for Sounds {
             on_complete: true,
             on_failed: true,
             on_queue_done: true,
+            on_added: false,
             volume: 0.6,
             complete_sound: "classic".into(),
             custom_complete: String::new(),
             custom_failed: String::new(),
             custom_queue: String::new(),
+            custom_added: String::new(),
         }
     }
 }
@@ -567,6 +868,10 @@ pub struct Video {
     /// empty for Prism's usual order (#152).
     pub preferred_codec: String,
     pub container: String,
+    /// Finished `.ts` and `.mkv` files become `.mp4`, without encoding again (#437).
+    pub remux_to_mp4: bool,
+    /// ...and the original is deleted once the MP4 is checked.
+    pub remove_after_remux: bool,
     pub audio_format: String,
     pub embed_subtitles: bool,
     /// Also keep the subtitles as files next to the video (`.srt`/`.vtt`, #108).
@@ -588,6 +893,8 @@ pub struct Video {
     pub file_template: String,
     /// Start the file names of playlist videos with their position ("01 - Title").
     pub number_playlist_videos: bool,
+    /// Put a playlist's videos in a folder named after the playlist (#375).
+    pub playlist_folder: bool,
 }
 
 impl Default for Video {
@@ -599,6 +906,8 @@ impl Default for Video {
             preferred_height: 1080,
             preferred_codec: String::new(),
             container: "mp4".into(),
+            remux_to_mp4: false,
+            remove_after_remux: false,
             audio_format: "m4a".into(),
             embed_subtitles: false,
             write_subtitles: false,
@@ -613,6 +922,7 @@ impl Default for Video {
             cookies_from_browser: String::new(),
             file_template: "%(title)s [%(id)s].%(ext)s".into(),
             number_playlist_videos: false,
+            playlist_folder: false,
         }
     }
 }
@@ -648,8 +958,67 @@ mod tests {
             serde_json::from_str(r#"{"downloads":{"defaultConnections":16}}"#).unwrap();
         assert_eq!(s.downloads.default_connections, 16);
         assert_eq!(s.downloads.max_connections, 32);
+        assert_eq!(s.downloads.secondary_action, SecondaryDownloadAction::Later);
         assert!(!s.general.hide_tray_icon);
+        assert!(s.hidden_statistics_sites.is_empty());
         assert!(s.capture.extensions.iter().any(|e| e == "zip"));
+    }
+
+    #[test]
+    fn start_minimized_and_autostart_keep_the_window_closed() {
+        let mut general = General::default();
+        assert!(general.starts_with_main_window(false));
+        assert!(!general.starts_with_main_window(true));
+        // A hidden tray icon is no reason to bring the window up at start.
+        general.hide_tray_icon = true;
+        assert!(general.starts_with_main_window(false));
+        assert!(!general.starts_with_main_window(true));
+        general.start_minimized = true;
+        assert!(!general.starts_with_main_window(false));
+        assert!(!general.starts_with_main_window(true));
+    }
+
+    #[test]
+    fn secondary_download_action_round_trips_through_settings_patches() {
+        use serde_json::json;
+
+        let mut settings = Settings::default();
+        for (wire, expected) in [
+            (
+                json!({"type": "queue", "queueId": "main"}),
+                SecondaryDownloadAction::Queue {
+                    queue_id: "main".into(),
+                },
+            ),
+            (
+                json!({"type": "queue", "queueId": "custom-id"}),
+                SecondaryDownloadAction::Queue {
+                    queue_id: "custom-id".into(),
+                },
+            ),
+            (
+                json!({"type": "queuePicker"}),
+                SecondaryDownloadAction::QueuePicker,
+            ),
+            (
+                json!({"type": "queue", "queueId": "custom-id"}),
+                SecondaryDownloadAction::Queue {
+                    queue_id: "custom-id".into(),
+                },
+            ),
+            (json!({"type": "later"}), SecondaryDownloadAction::Later),
+        ] {
+            settings
+                .apply_patch(&json!({"downloads": {"secondaryAction": wire}}))
+                .unwrap();
+            assert_eq!(settings.downloads.secondary_action, expected);
+            let serialized = serde_json::to_value(&settings).unwrap();
+            assert_eq!(serialized["downloads"]["secondaryAction"], wire);
+            assert_eq!(
+                serde_json::from_value::<Settings>(serialized).unwrap(),
+                settings
+            );
+        }
     }
 
     #[test]
@@ -738,5 +1107,106 @@ mod tests {
         // Settings saved by an older version keep Prism's sounds.
         let old: Sounds = serde_json::from_str(r#"{"completeSound":"kalimba"}"#).unwrap();
         assert_eq!(old.custom_file("complete", &old.complete_sound), None);
+    }
+
+    #[test]
+    fn open_when_finished_never_opens_programs() {
+        let mut d = Downloads::default();
+        // Off until turned on, PDF listed.
+        assert!(!d.opens_type("a.pdf"));
+        d.open_when_finished = true;
+        assert!(d.opens_type("Report.PDF"));
+        assert!(d.opens_type("dir/Report.pdf"));
+        assert!(!d.opens_type("song.mp3"));
+        d.open_types = vec!["exe".into(), ".MP3".into(), " ".into(), "sh".into()];
+        assert!(d.opens_type("song.mp3"));
+        // Listed, yet never opened.
+        assert!(!d.opens_type("setup.exe"));
+        assert!(!d.opens_type("install.sh"));
+        for name in [
+            "a.exe",
+            "a.BAT",
+            "a.cmd",
+            "a.ps1",
+            "a.vbs",
+            "a.js",
+            "a.jar",
+            "x.lnk",
+            "x.url",
+            "x.reg",
+            "x.app",
+            "x.dmg",
+            "x.pkg",
+            "x.deb",
+            "x.AppImage",
+            "x.apk",
+            "x.desktop",
+            "x.msi",
+            "x.scr",
+            "x.hta",
+            "README",
+            "noext.",
+            "a.pdf.exe",
+            ".bashrc",
+            "a.exe. ",
+        ] {
+            assert!(never_opens(name), "{name}");
+        }
+        assert!(!never_opens("a.exe.pdf"));
+        assert!(!never_opens("movie.mkv"));
+    }
+
+    #[test]
+    fn archive_and_open_settings_load_from_older_documents() {
+        let old: Settings = serde_json::from_str(r#"{"downloads":{"autoStart":false}}"#).unwrap();
+        assert!(!old.downloads.open_when_finished);
+        assert_eq!(old.downloads.open_types, ["pdf"]);
+        assert_eq!(old.archives, ArchiveSettings::default());
+        assert!(!old.archives.auto_extract && !old.archives.delete_after);
+        let mut s = Settings::default();
+        s.apply_patch(&serde_json::json!({
+            "archives": {"autoExtract": true, "passwords": ["one", "two"]},
+            "downloads": {"openWhenFinished": true, "openTypes": ["pdf", "mp4"]}
+        }))
+        .unwrap();
+        assert!(s.archives.auto_extract && !s.archives.delete_after);
+        assert_eq!(s.archives.passwords, ["one", "two"]);
+        assert!(s.downloads.opens_type("clip.mp4"));
+        let wire = serde_json::to_value(&s).unwrap();
+        assert_eq!(wire["archives"]["autoExtract"], true);
+        assert_eq!(wire["archives"]["deleteAfter"], false);
+        assert_eq!(wire["downloads"]["openTypes"][1], "mp4");
+    }
+
+    #[test]
+    fn calendar_setting_defaults_and_patches() {
+        let mut s = Settings::default();
+        assert_eq!(s.general.calendar, Calendar::Jalali);
+        s.apply_patch(&serde_json::json!({"general": {"calendar": "gregorian"}}))
+            .unwrap();
+        assert_eq!(s.general.calendar, Calendar::Gregorian);
+        // Older settings without `calendar` deserialize cleanly to the default.
+        let old: General = serde_json::from_str(r#"{"language":"fa"}"#).unwrap();
+        assert_eq!(old.calendar, Calendar::Jalali);
+    }
+
+    #[test]
+    fn lightweight_mode_is_off_until_turned_on() {
+        // Settings from before it (#396) load with it off.
+        let old: Settings =
+            serde_json::from_str(r#"{"appearance":{"theme":"dark","windowMaterial":true}}"#)
+                .unwrap();
+        assert!(!old.appearance.lightweight);
+        assert!(old.appearance.window_material);
+        let mut s = Settings::default();
+        assert!(!s.appearance.lightweight);
+        s.apply_patch(&serde_json::json!({"appearance": {"lightweight": true}}))
+            .unwrap();
+        assert!(s.appearance.lightweight);
+        // The settings it overrides keep their own values for when it's off again.
+        assert!(s.appearance.window_material);
+        assert!(!s.appearance.material());
+        s.appearance.lightweight = false;
+        assert!(s.appearance.material());
     }
 }

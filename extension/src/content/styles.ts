@@ -1,4 +1,11 @@
-/** Styles for the in-page video button (inside a shadow root). Liquid glass, dark so that it reads over any video. */
+/**
+ * Styles for the in-page video button (inside a shadow root). Plain on purpose (#369): solid
+ * colours, no backdrop-filter, filter or shadow, and nothing that keeps animating (the spinner
+ * turns only while the open menu waits for the qualities). Chromium shows a video through the
+ * GPU's overlay (which RTX Video Super Resolution and HDR need) only while nothing above it has
+ * to read its pixels; a blurred, see-through button made it composite the video like any page
+ * content instead.
+ */
 export const VIDEO_BUTTON_CSS = `
 :host { all: initial; }
 * { box-sizing: border-box; }
@@ -6,28 +13,30 @@ export const VIDEO_BUTTON_CSS = `
   position: fixed; top: 0; left: 0;
   font: 500 12.5px/1.2 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   color: #f3f5fb;
-  opacity: 0; transform: translate3d(var(--x, 0px), var(--y, 0px), 0) scale(.94);
-  transform-origin: top right;
-  transition: opacity .16s ease, transform .16s cubic-bezier(.2,.9,.3,1.2);
+  opacity: 0; transform: translate(var(--x, 0px), var(--y, 0px));
+  transition: opacity .12s ease;
   pointer-events: none;
   -webkit-font-smoothing: antialiased;
 }
-.wrap.show { opacity: 1; transform: translate3d(var(--x, 0px), var(--y, 0px), 0) scale(1); }
-.wrap.show .pill, .wrap.show .dismiss, .wrap.show .menu { pointer-events: auto; }
+.wrap.show { opacity: 1; }
+.wrap.show .pill, .wrap.show .dismiss, .wrap.show .menu, .wrap.show .grip { pointer-events: auto; }
 .controls { display: flex; align-items: center; gap: 4px; }
-.glass {
-  background: rgba(34,36,46,.68);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
-  backdrop-filter: blur(20px) saturate(180%);
-  border: 1px solid rgba(255,255,255,.28);
-  box-shadow: 0 6px 18px rgba(0,0,0,.3), 0 1px 0 rgba(255,255,255,.35) inset;
+/* "Let me move the video button" (#366): a grip before the button; the whole button can be dragged. */
+.grip { display: none; }
+.wrap.movable .grip {
+  display: block; flex: none; width: 14px; height: 32px; border-radius: 7px; cursor: grab;
+  background-image: radial-gradient(circle, rgba(243,245,251,.6) 1px, transparent 1.5px);
+  background-size: 4px 4px; background-position: center; background-repeat: space;
 }
+.wrap.movable .controls { touch-action: none; user-select: none; -webkit-user-select: none; }
+.wrap.dragging, .wrap.dragging * { cursor: grabbing !important; transition: none !important; }
+.glass { background: #1c1f29; border: 1px solid rgba(255,255,255,.18); }
 .pill {
   display: inline-flex; align-items: center; gap: 7px;
   height: 34px; padding: 0 12px 0 10px; border-radius: 999px;
   cursor: pointer; color: inherit; font: inherit; letter-spacing: .01em;
   outline: none; user-select: none; white-space: nowrap;
-  transition: background .15s ease, border-color .15s ease, box-shadow .15s ease;
+  transition: background .15s ease, border-color .15s ease;
 }
 .dismiss {
   display: inline-grid; place-items: center;
@@ -36,7 +45,7 @@ export const VIDEO_BUTTON_CSS = `
 }
 .pill:hover, .pill[aria-expanded="true"], .dismiss:hover {
   border-color: rgba(255,255,255,.42);
-  background: rgba(52,55,70,.76);
+  background: #282c3a;
 }
 .pill:focus-visible, .dismiss:focus-visible {
   outline: 2px solid #64a8ff; outline-offset: 2px;
@@ -64,7 +73,7 @@ export const VIDEO_BUTTON_CSS = `
 .item {
   display: flex; align-items: center; gap: 10px; width: 100%;
   padding: 8px; border: 0; border-radius: 14px; background: transparent;
-  color: inherit; font: inherit; text-align: left; cursor: pointer;
+  color: inherit; font: inherit; text-align: start; cursor: pointer;
 }
 .item:hover, .item:focus-visible { background: rgba(255,255,255,.09); outline: none; }
 .item .ic { flex: none; display: inline-flex; color: #64a8ff; }
@@ -82,13 +91,14 @@ export const VIDEO_BUTTON_CSS = `
 .wrap.compact .pill { width: 34px; height: 34px; padding: 0; gap: 0; justify-content: center; }
 .wrap.compact .pill .label, .wrap.compact .pill .chev { display: none; }
 .wrap.compact .prism-mark { width: 20px; height: 20px; }
+.wrap.compact .grip { display: none; }
 .wrap.compact .dismiss {
   position: absolute; top: -6px; left: -6px; width: 18px; height: 18px;
   opacity: 0; transform: scale(.7); transition: opacity .12s ease, transform .12s ease;
 }
 .wrap.compact .dismiss svg { width: 11px; height: 11px; }
 .wrap.compact .controls:hover .dismiss, .wrap.compact .dismiss:focus-visible { opacity: 1; transform: none; }
-.wrap.compact .pill.done { box-shadow: 0 6px 18px rgba(0,0,0,.3), 0 0 0 3px rgba(79,224,163,.35); }
-.wrap.compact .pill.err { box-shadow: 0 6px 18px rgba(0,0,0,.3), 0 0 0 3px rgba(255,107,139,.38); }
+.wrap.compact .pill.done { outline: 2px solid rgba(79,224,163,.6); outline-offset: 1px; }
+.wrap.compact .pill.err { outline: 2px solid rgba(255,107,139,.65); outline-offset: 1px; }
 @media (prefers-reduced-motion: reduce) { .wrap, .menu.open { transition: none; animation: none; } }
 `;

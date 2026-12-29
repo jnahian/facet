@@ -3,13 +3,15 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import { MenuHost } from "./components/MenuHost";
 import { ToastHost } from "./components/ToastHost";
 import { TooltipHost } from "./components/TooltipHost";
-import { setLanguage, t } from "./lib/i18n";
+import { setCalendar, setLanguage, t } from "./lib/i18n";
 import { applyPreviewParams } from "./lib/previewParams";
 import { type Route, parseRoute } from "./lib/route";
 import { patchSettings } from "./lib/actions";
-import { api } from "./lib/api";
+import { api, onAppEvent } from "./lib/api";
+import { watchAsleep } from "./lib/asleep";
 import { useApp } from "./lib/store";
 import { attempt } from "./lib/ui";
+import { win } from "./lib/win";
 import { stepScale } from "./lib/zoom";
 import { MainWindow } from "./views/MainWindow";
 
@@ -21,6 +23,7 @@ const VideoWindow = lazy(() => import("./windows/VideoWindow"));
 const TorrentWindow = lazy(() => import("./windows/TorrentWindow"));
 const ModelWindow = lazy(() => import("./windows/ModelWindow"));
 const ToolsWindow = lazy(() => import("./windows/ToolsWindow"));
+const SendWindow = lazy(() => import("./windows/SendWindow"));
 const CompleteWindow = lazy(() => import("./windows/CompleteWindow"));
 const DetailsWindow = lazy(() => import("./windows/DetailsWindow"));
 const MiniWindow = lazy(() => import("./windows/MiniWindow"));
@@ -40,10 +43,14 @@ function View({ route }: { route: Route }) {
       return <VideoWindow id={route.id} />;
     case "torrent":
       return <TorrentWindow source={route.source} />;
+    case "torrentfiles":
+      return <TorrentWindow itemId={route.id} />;
     case "model":
       return <ModelWindow source={route.source} />;
     case "tools":
       return <ToolsWindow request={route.request} />;
+    case "send":
+      return <SendWindow route={{ paths: route.paths }} />;
     case "complete":
       return <CompleteWindow id={route.id} />;
     case "details":
@@ -55,6 +62,26 @@ function View({ route }: { route: Route }) {
     case "dropzone":
       return <DropzoneWindow />;
   }
+}
+
+/** Cmd+W on a Mac (#453): closes what is on top in this window (a menu, a dialog, Settings), as
+ *  Escape does, and the window itself when there is nothing over it. */
+function useCloseShortcut() {
+  useEffect(() => {
+    let off: (() => void) | undefined;
+    let gone = false;
+    void onAppEvent<string>("close-shortcut", async (label) => {
+      if (label !== (await win.label())) return;
+      const over = [...document.querySelectorAll<HTMLElement>(".modal-scrim, .menu--floating")].pop();
+      if (!over) return void win.close();
+      const target = over.contains(document.activeElement) ? document.activeElement! : (over.querySelector('[role="dialog"]') ?? over);
+      target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    }).then((f) => (gone ? f() : (off = f)));
+    return () => {
+      gone = true;
+      off?.();
+    };
+  }, []);
 }
 
 /** Ctrl+plus, Ctrl+minus and Ctrl+0 change the interface size (#86) from any window, as they
@@ -86,14 +113,18 @@ function useZoomKeys() {
 export function App() {
   const [route, setRoute] = useState(() => parseRoute(location.hash));
   const ready = useApp((s) => s.ready);
-  const reduced = useApp((s) => s.settings?.appearance.motion);
-  // Set before the views render; changing the language remounts them in the new one.
+  // Lightweight mode (#396) reduces motion too.
+  const reduced = useApp((s) => (s.settings?.appearance.lightweight ? "reduced" : s.settings?.appearance.motion));
+  // Set before the views render; changing the language or calendar remounts them in the new one.
   const lang = setLanguage(useApp((s) => s.settings?.general.language));
+  const cal = setCalendar(useApp((s) => s.settings?.general.calendar));
   useZoomKeys();
+  useCloseShortcut();
 
   useEffect(() => {
     const on = () => setRoute(parseRoute(location.hash));
     window.addEventListener("hashchange", on);
+    watchAsleep();
     void attempt(useApp.getState().init(), t("Prism could not start")).then(applyPreviewParams);
     return () => window.removeEventListener("hashchange", on);
   }, []);
@@ -111,7 +142,7 @@ export function App() {
     <MotionConfig reducedMotion={reduced === "reduced" ? "always" : reduced === "full" ? "never" : "user"}>
       {ready && (
         <Suspense fallback={null}>
-          <View key={lang} route={route} />
+          <View key={`${lang}-${cal}`} route={route} />
         </Suspense>
       )}
       <TooltipHost />

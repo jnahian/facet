@@ -3,6 +3,7 @@ import { Checkbox, Segmented, Select, TextArea, TextField } from "../components/
 import { RecentDirs } from "../components/RecentDirs";
 import { LogoMark } from "../components/LogoMark";
 import { openMenuAt } from "../components/MenuHost";
+import { SecondaryDownloadButton } from "../components/SecondaryDownloadButton";
 import { FileTile } from "../components/Visuals";
 import { WindowFrame } from "../components/WindowFrame";
 import { ZipContents } from "../components/ZipContents";
@@ -14,15 +15,27 @@ import { t } from "../lib/i18n";
 import { folderFor, fullPath, ownFolderName } from "../lib/paths";
 import { showInFolderLabel } from "../lib/platform";
 import { categoryIcon, displayName, statusView } from "../lib/present";
+import { mayOpen, opensByDefault } from "../lib/openTypes";
 import { useApp, useCategoriesShown } from "../lib/store";
-import type { CaptureInfo, StartMode } from "../lib/types";
+import type { CaptureInfo, PostAction, StartMode } from "../lib/types";
 import { attempt } from "../lib/ui";
+import { WHEN_DONE } from "../lib/whenDone";
 import { copyText, pickFolder, win } from "../lib/win";
 
 const ZIP_TYPES = new Set(["application/zip", "application/x-zip-compressed", "application/x-zip"]);
 
 /** A ZIP over HTTP(S): its list of files can be read before downloading it. */
 const isZip = (c: CaptureInfo) => c.kind === "http" && (/\.zip$/i.test(c.fileName) || ZIP_TYPES.has((c.mime ?? "").split(";")[0].trim().toLowerCase()));
+
+/** Whether "Remember this folder" was ticked last time (#456: it came back unticked every time). */
+const REMEMBER_KEY = "prism.capture.remember";
+const remembered = () => {
+  try {
+    return localStorage.getItem(REMEMBER_KEY) === "1";
+  } catch {
+    return false;
+  }
+};
 
 export default function CaptureWindow({ id }: { id: string }) {
   const [cap, setCap] = useState<CaptureInfo | null>(null);
@@ -34,9 +47,17 @@ export default function CaptureWindow({ id }: { id: string }) {
   const [user, setUser] = useState("");
   const [pass, setPass] = useState("");
   const [conflict, setConflict] = useState<"rename" | "overwrite">("rename");
-  const [remember, setRemember] = useState(false);
+  const [remember, setRemember] = useState(remembered);
   // "Put it in its own folder" (#223): Downloads/Example/Example.zip.
   const [ownFolder, setOwnFolder] = useState(false);
+  // "Open when finished" (#391): as Settings › Downloads says for the type, until ticked here.
+  const [openChoice, setOpenChoice] = useState<boolean | null>(null);
+  // "When everything finishes" (#467): the same choice as in the status bar, made once the download
+  // starts. `null` = not touched here.
+  const armed = useApp((s) => s.whenDone);
+  const [doneChoice, setDoneChoice] = useState<PostAction["type"] | null>(null);
+  const whenDone = WHEN_DONE.find((a) => a.type === (doneChoice ?? armed)) ?? WHEN_DONE[0];
+  const downloads = useApp((s) => s.settings?.downloads);
   const [more, setMore] = useState(true);
   const [free, setFree] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
@@ -45,7 +66,6 @@ export default function CaptureWindow({ id }: { id: string }) {
   const showCats = useCategoriesShown();
   // The same address already in the list (#221): point to it before a second copy starts.
   const already = useApp((s) => (cap?.already ? s.items[cap.already] : undefined));
-  const queues = useApp((s) => s.queues);
 
   const apply = (c: CaptureInfo) => {
     setCap(c);
@@ -78,6 +98,10 @@ export default function CaptureWindow({ id }: { id: string }) {
   const confirm = async (mode: StartMode) => {
     if (!cap) return;
     setBusy(true);
+    // Before the download: a small file could be done before the choice got there.
+    const before = armed;
+    const change = mode.type === "now" && doneChoice != null && doneChoice !== before;
+    if (change) await api.setWhenDone({ type: doneChoice } as PostAction).catch(() => {});
     const item = await attempt(
       api.confirmCapture({
         id,
@@ -90,11 +114,13 @@ export default function CaptureWindow({ id }: { id: string }) {
         password: pass || undefined,
         rememberDir: remember && !ownFolder,
         conflict: cap.exists ? conflict : undefined,
+        openWhenFinished: openChoice ?? undefined,
       }),
       t("Could not add the download"),
     );
     setBusy(false);
     if (item) close();
+    else if (change) void api.setWhenDone({ type: before } as PostAction).catch(() => {});
   };
 
   if (missing)
@@ -270,13 +296,25 @@ export default function CaptureWindow({ id }: { id: string }) {
         <div className="checks">
           <span className="checks__group">
             {showCats && (
-              <Checkbox checked={remember} onChange={setRemember}>
+              <Checkbox checked={remember} onChange={(on) => {
+                  setRemember(on);
+                  try {
+                    localStorage.setItem(REMEMBER_KEY, on ? "1" : "0");
+                  } catch {
+                    // Kept for this window only.
+                  }
+                }}>
                 {t("Remember this folder for {category}", { category: displayName(categories.find((c) => c.id === category)?.name ?? "") || t("this category") })}
               </Checkbox>
             )}
             <Checkbox checked={ownFolder} onChange={setOwnFolder}>
               <span data-tip={dir.trim() ? fullPath(fullPath(dir.trim(), ownFolderName(name.trim() || cap?.fileName || "")), name.trim() || cap?.fileName || "") : undefined}>{t("Put it in its own folder")}</span>
             </Checkbox>
+            {mayOpen(name.trim() || cap?.fileName || "") && (
+              <Checkbox checked={openChoice ?? opensByDefault(name.trim() || cap?.fileName || "", downloads)} onChange={setOpenChoice}>
+                {t("Open when finished")}
+              </Checkbox>
+            )}
           </span>
           <button type="button" className="disclose" aria-expanded={more} onClick={() => setMore(!more)}>
             <Icon name={more ? "chevron-down" : "chevron-right"} size={12} strokeWidth={2.2} /> {t("Description")}
@@ -286,25 +324,24 @@ export default function CaptureWindow({ id }: { id: string }) {
       </div>
 
       <footer className="dialog__footer">
-        <div className="split">
-          <button type="button" className="btn" disabled={!cap || busy} onClick={() => confirm({ type: "later" })}>
-            <Icon name="status-scheduled" size={15} /> {t("Download later")}
-          </button>
-          <button
-            type="button"
-            className="btn"
-            aria-label={t("More start options")}
-            disabled={!cap || busy}
-            onClick={(e) =>
-              openMenuAt(e.currentTarget, [
-                { label: t("Download later"), icon: "status-scheduled", onSelect: () => void confirm({ type: "later" }) },
-                { label: t("Add to queue"), icon: "queue", submenu: queues.map((q) => ({ label: displayName(q.name), icon: q.running ? "start-queue" : "queue", onSelect: () => void confirm({ type: "queue", queueId: q.id }) })) },
-              ])
-            }
-          >
-            <Icon name="chevron-down" size={13} strokeWidth={2.2} />
-          </button>
-        </div>
+        <SecondaryDownloadButton disabled={!cap || busy} onStart={confirm} />
+        <button
+          type="button"
+          className="btn btn--ghost btn--icon"
+          aria-label={t("When everything finishes")}
+          aria-pressed={whenDone.type !== "none"}
+          aria-haspopup="menu"
+          data-tip={whenDone.type === "none" ? t("When everything finishes") : `${t("When everything finishes")}: ${t(whenDone.label)}`}
+          disabled={!cap || busy}
+          onClick={(e) =>
+            openMenuAt(e.currentTarget, [
+              { heading: t("When everything finishes") },
+              ...WHEN_DONE.map((a) => ({ label: t(a.label), checked: whenDone.type === a.type, onSelect: () => setDoneChoice(a.type) })),
+            ])
+          }
+        >
+          <Icon name={whenDone.type === "none" ? "power" : whenDone.icon} size={15} />
+        </button>
         <span className="spacer" />
         <button type="button" className="btn btn--ghost" onClick={cancel}>
           {t("Cancel")}

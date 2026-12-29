@@ -3,6 +3,7 @@
 //! Every window loads the same SPA; the hash route (`#/capture/<id>`) selects the view.
 
 use prism_core::manager::Core;
+use prism_core::model::{DownloadItem, Progress};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
@@ -49,6 +50,7 @@ fn spec(kind: &str) -> Spec {
             ..s(700.0, 420.0, false, true, "Downloading")
         },
         "torrent" => s(680.0, 600.0, true, true, "Add Torrent"),
+        "torrentfiles" => s(680.0, 560.0, true, true, "Choose Files"),
         "model" => Spec {
             min_size: Some((600.0, 520.0)),
             ..s(760.0, 680.0, false, true, "Download Model")
@@ -58,8 +60,22 @@ fn spec(kind: &str) -> Spec {
             min_size: Some((560.0, 540.0)),
             ..s(640.0, 600.0, false, true, "Tools")
         },
+        // Prism Send: this device, the devices nearby, what to send, transfers.
+        "send" => Spec {
+            min_size: Some((760.0, 540.0)),
+            ..s(920.0, 660.0, false, true, "Prism Send")
+        },
         "addurl" => s(600.0, 300.0, true, false, "Add URL"),
-        "mini" => s(360.0, 220.0, true, false, "Prism Mini"),
+        // With few rows it keeps this height (`useFitHeight` in MiniWindow.tsx only adds to it).
+        // On Windows that has always come out lower: the page used to load into a window that
+        // still counted a title bar.
+        "mini" => s(
+            360.0,
+            if cfg!(windows) { 184.0 } else { 220.0 },
+            true,
+            false,
+            "Prism Mini",
+        ),
         "dropzone" => s(112.0, 112.0, true, false, "Prism Drop Zone"),
         _ => s(720.0, 560.0, false, true, "Prism"),
     }
@@ -76,6 +92,7 @@ const TOP_UNTIL_FOCUSED: &[&str] = &["addurl", "batch"];
 pub const REMEMBER_POSITION: &[&str] = if cfg!(windows) {
     &[
         "capture", "batch", "video", "complete", "progress", "torrent", "model", "tools", "addurl",
+        "send",
     ]
 } else {
     &[]
@@ -118,22 +135,137 @@ impl Drop for Opening {
     }
 }
 
+/// Kinds of window that show one download the same way: the progress window, which opens by
+/// itself when the download starts, and the details window, opened from the list. A download has
+/// one of them at a time (#374): asking for either brings forward the one that is open.
+const ONE_PER_DOWNLOAD: &[&str] = &["progress", "details"];
+
+/// The labels of the windows that count as the window `kind` opens for `id`: its own label first
+/// (the one a new window gets), then, for a download's progress or details window, the other.
+fn same_window(kind: &str, id: Option<&str>) -> Vec<String> {
+    let Some(id) = id else {
+        return vec![kind.to_string()];
+    };
+    let mut labels = vec![format!("{kind}-{id}")];
+    if ONE_PER_DOWNLOAD.contains(&kind) {
+        labels.extend(
+            ONE_PER_DOWNLOAD
+                .iter()
+                .filter(|k| **k != kind)
+                .map(|k| format!("{k}-{id}")),
+        );
+    }
+    labels
+}
+
+/// The file name of the download a details or progress window (`label`) is for.
+fn download_name(app: &AppHandle, kind: &str, label: &str) -> Option<String> {
+    let id = ONE_PER_DOWNLOAD
+        .contains(&kind)
+        .then(|| label.strip_prefix(kind)?.strip_prefix('-'))??;
+    let name = app.try_state::<Core>()?.item(id)?.file_name;
+    (!name.is_empty()).then_some(name)
+}
+
+/// The names of the details and progress windows on the taskbar (#420): "3% file.zip" while the
+/// file downloads, so the progress shows without opening the window. Set here, not by the page:
+/// a minimized window's page is put to sleep (#396).
+#[derive(Default)]
+pub struct DownloadTitles(std::collections::HashMap<String, String>);
+
+impl DownloadTitles {
+    pub fn progress(&mut self, app: &AppHandle, core: &Core, list: &[Progress]) {
+        let windows = app.webview_windows();
+        self.0.retain(|label, _| windows.contains_key(label));
+        for (label, window) in &windows {
+            let Some(p) = ONE_PER_DOWNLOAD.iter().find_map(|kind| {
+                let id = label.strip_prefix(kind)?.strip_prefix('-')?;
+                list.iter().find(|p| p.id == id)
+            }) else {
+                continue;
+            };
+            let Some(item) = core.item(&p.id) else {
+                continue;
+            };
+            self.set(window, label, download_title(&item.file_name, percent(p)));
+        }
+    }
+
+    /// A download that stopped or finished: its name alone again.
+    pub fn item(&mut self, app: &AppHandle, item: &DownloadItem) {
+        if item.status.is_active() {
+            return;
+        }
+        for kind in ONE_PER_DOWNLOAD {
+            let label = format!("{kind}-{}", item.id);
+            if let Some(window) = app.get_webview_window(&label) {
+                self.set(&window, &label, download_title(&item.file_name, None));
+            }
+        }
+    }
+
+    fn set(&mut self, window: &WebviewWindow, label: &str, title: String) {
+        if title.is_empty() || self.0.get(label) == Some(&title) {
+            return;
+        }
+        let _ = window.set_title(&title);
+        self.0.insert(label.to_string(), title);
+    }
+}
+
+fn percent(p: &Progress) -> Option<u64> {
+    let share = match (p.fraction, p.size) {
+        (Some(f), _) => f,
+        (None, Some(size)) if size > 0 => p.downloaded as f64 / size as f64,
+        _ => return None,
+    };
+    share
+        .is_finite()
+        .then(|| (share.clamp(0.0, 1.0) * 100.0).floor() as u64)
+}
+
+fn download_title(name: &str, percent: Option<u64>) -> String {
+    match percent {
+        Some(p) => format!("{p}% {name}"),
+        None => name.to_string(),
+    }
+}
+
+/// What a request for a window does, given the windows that are open and being built.
+#[derive(Debug, PartialEq, Eq)]
+enum Claim {
+    /// One of them is open: bring it forward.
+    Show(String),
+    /// Another request is building one of them right now (that one shows and focuses it).
+    Busy,
+    /// None is there: build the first label.
+    Build,
+}
+
+fn decide(labels: &[String], is_open: impl Fn(&str) -> bool, opening: &[String]) -> Claim {
+    if let Some(label) = labels.iter().find(|l| is_open(l)) {
+        return Claim::Show(label.clone());
+    }
+    if labels.iter().any(|l| opening.contains(l)) {
+        return Claim::Busy;
+    }
+    Claim::Build
+}
+
 /// Open (or focus) a window for `kind` with an optional entity id.
 pub fn open(app: &AppHandle, kind: &str, id: Option<&str>) -> tauri::Result<()> {
-    let label = match id {
-        Some(id) => format!("{kind}-{id}"),
-        None => kind.to_string(),
-    };
-    let Some(_opening) = claim(app, kind, &label) else {
+    let labels = same_window(kind, id);
+    let Some(_opening) = claim(app, kind, &labels) else {
         return Ok(());
     };
+    let label = &labels[0];
     // A `#` inside WebviewUrl::App is percent-encoded into the path, so the page is loaded
     // plainly and the hash route is set before any app script runs.
     let route = match id {
         Some(id) => format!("/{kind}/{id}"),
         None => format!("/{kind}"),
     };
-    create(app, kind, &label, &route)
+    create(app, kind, label, &route)
 }
 
 /// How many windows of a per-download `kind` ("complete", "progress": labelled `{kind}-{id}`)
@@ -155,23 +287,29 @@ pub fn count(app: &AppHandle, kind: &str) -> usize {
     open.len() + building.iter().filter(|l| !open.contains(l)).count()
 }
 
-/// Brings `label`'s window forward if it exists; otherwise the right to build it, or `None` when
-/// another request is building it right now (that one shows and focuses it).
-fn claim(app: &AppHandle, kind: &str, label: &str) -> Option<Opening> {
+/// Brings forward the window of `labels` that exists; otherwise the right to build the first, or
+/// `None` when another request is building one of them right now (that one shows and focuses it).
+/// The open windows and those being built are checked under one lock, so two requests at the same
+/// moment can't both build one.
+fn claim(app: &AppHandle, kind: &str, labels: &[String]) -> Option<Opening> {
     let mut opening = OPENING.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(w) = app.get_webview_window(label) {
-        drop(opening);
-        bring_app_forward(app, kind);
-        let _ = w.unminimize();
-        let _ = w.show();
-        let _ = w.set_focus();
-        return None;
+    match decide(labels, |l| app.get_webview_window(l).is_some(), &opening) {
+        Claim::Show(label) => {
+            drop(opening);
+            if let Some(w) = app.get_webview_window(&label) {
+                bring_app_forward(app, kind);
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+            None
+        }
+        Claim::Busy => None,
+        Claim::Build => {
+            opening.push(labels[0].clone());
+            Some(Opening(labels[0].clone()))
+        }
     }
-    if opening.iter().any(|l| l == label) {
-        return None;
-    }
-    opening.push(label.to_string());
-    Some(Opening(label.to_string()))
 }
 
 /// The Tools window (one, whatever it was opened for): an open one gets the request as a
@@ -203,10 +341,40 @@ pub fn open_tools(app: &AppHandle, request: &serde_json::Value) -> tauri::Result
     } else {
         format!("/tools/{tab}")
     };
-    let Some(_opening) = claim(app, "tools", "tools") else {
+    let Some(_opening) = claim(app, "tools", &["tools".to_string()]) else {
         return Ok(());
     };
     create(app, "tools", "tools", &route)
+}
+
+/// The Prism Send window: an open one gets the files as a `send-request` event and comes
+/// forward; a new one reads them from its route.
+pub fn open_send(app: &AppHandle, paths: Vec<std::path::PathBuf>) -> tauri::Result<()> {
+    let request = serde_json::json!({ "paths": paths });
+    if let Some(w) = app.get_webview_window("send") {
+        if !paths.is_empty() {
+            let _ = app.emit_to("send", "send-request", &request);
+        }
+        bring_app_forward(app, "send");
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+        return Ok(());
+    }
+    let route = if paths.is_empty() {
+        "/send".to_string()
+    } else {
+        let hex: String = request
+            .to_string()
+            .bytes()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        format!("/send/{hex}")
+    };
+    let Some(_opening) = claim(app, "send", &["send".to_string()]) else {
+        return Ok(());
+    };
+    create(app, "send", "send", &route)
 }
 
 /// Interface size (#86): the zoom every window's page has now, as `f64` bits.
@@ -214,6 +382,34 @@ static ZOOM: AtomicU64 = AtomicU64::new(1.0f64.to_bits());
 
 fn zoom() -> f64 {
     f64::from_bits(ZOOM.load(Ordering::SeqCst))
+}
+
+/// Windows' own "Text size" (Settings › Accessibility): WebView2 shows every page bigger by as
+/// much, on top of the screen's scaling, so windows have to grow with it. Without that, dialogs
+/// were cut off and their fields squeezed (#410). 1.0 when it isn't set, and on other systems.
+fn text_scale() -> f64 {
+    #[cfg(windows)]
+    {
+        // `PRISM_TEXT_SIZE` stands in for the setting, so tests don't have to change Windows.
+        let percent = std::env::var("PRISM_TEXT_SIZE")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .or_else(|| {
+                winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
+                    .open_subkey(r"Software\Microsoft\Accessibility")
+                    .and_then(|k| k.get_value::<u32, _>("TextScaleFactor"))
+                    .ok()
+            });
+        text_factor(percent)
+    }
+    #[cfg(not(windows))]
+    1.0
+}
+
+/// Windows offers 100 to 225 %.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn text_factor(percent: Option<u32>) -> f64 {
+    f64::from(percent.unwrap_or(100).clamp(100, 225)) / 100.0
 }
 
 /// The smallest a kind of window can be resized to, at 100 %.
@@ -259,7 +455,8 @@ pub fn apply_zoom(app: &AppHandle, zoom: f64) {
             .split_once('-')
             .map_or(label.as_str(), |(kind, _)| kind);
         let (min_w, min_h) = min_size(&spec(kind));
-        let _ = w.set_min_size(Some(tauri::LogicalSize::new(min_w * zoom, min_h * zoom)));
+        let full = zoom * text_scale();
+        let _ = w.set_min_size(Some(tauri::LogicalSize::new(min_w * full, min_h * full)));
         if let (Ok(size), Ok(pos)) = (w.inner_size(), w.outer_position()) {
             let k = zoom / before;
             let (width, height) = (f64::from(size.width) * k, f64::from(size.height) * k);
@@ -292,23 +489,59 @@ fn back_to_own_size(w: &WebviewWindow, width: f64, height: f64) {
     }
 }
 
+/// The system's shadow around an undecorated window, like the main window's: without one, a light
+/// window blended into the light window behind it. macOS gives it when the window is made; on
+/// Linux there's none (the frame's own edge has to do).
+///
+/// On Windows it comes last, on the main thread, once the window has its size and place: a window
+/// made with one still counts a title bar into its frame, and a size set before that settles (the
+/// remembered one) came out that much taller, more on every opening. The shadow's frame is
+/// taken from the inside, so the content gets its size back.
+#[cfg(windows)]
+fn add_shadow(window: &WebviewWindow) {
+    if window.is_decorated().unwrap_or(false) {
+        return;
+    }
+    crate::round_corners(window);
+    // Still without a frame: the outer size is the content's.
+    let Ok(size) = window.outer_size() else {
+        return;
+    };
+    if window.set_shadow(true).is_ok() && !window.is_maximized().unwrap_or(false) {
+        let _ = window.set_size(size);
+    }
+}
+
 fn create(app: &AppHandle, kind: &str, label: &str, route: &str) -> tauri::Result<()> {
     let sp = spec(kind);
     // Interface size (#86): the page is zoomed, so the window is bigger by as much.
     let zoom = zoom();
-    let (width, height) = zoomed(app, (sp.width, sp.height), zoom);
+    let text = text_scale();
+    let (width, height) = zoomed(app, (sp.width, sp.height), zoom * text);
     let (min_w, min_h) = min_size(&sp);
-    let (min_w, min_h) = ((min_w * zoom).min(width), (min_h * zoom).min(height));
-    let init = format!("if (!location.hash) history.replaceState(null, '', '#{route}');");
+    let full = zoom * text;
+    let (min_w, min_h) = ((min_w * full).min(width), (min_h * full).min(height));
+    // `__PRISM_TEXT_SCALE__`: for windows that fit themselves to their content (lib/zoom.ts).
+    let init = format!(
+        "if (!location.hash) history.replaceState(null, '', '#{route}'); window.__PRISM_TEXT_SCALE__ = {text};"
+    );
     let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
         .initialization_script(&init)
-        .title(sp.title)
+        .title(
+            download_name(app, kind, label)
+                .as_deref()
+                .unwrap_or(sp.title),
+        )
         .inner_size(width, height)
         .min_inner_size(min_w, min_h)
         .resizable(sp.resizable)
-        .decorations(false)
+        .decorations(
+            app.state::<Core>().settings().appearance.system_title_bar
+                && !matches!(kind, "mini" | "dropzone"),
+        )
         .transparent(true)
-        .shadow(false)
+        // See `add_shadow`. The drop zone is a circle, and a square shadow wouldn't fit it.
+        .shadow(cfg!(target_os = "macos") && kind != "dropzone")
         .always_on_top(sp.always_on_top)
         .skip_taskbar(matches!(kind, "mini" | "dropzone"))
         // Windows: hidden until the page has painted (no white flash). macOS and Linux: shown
@@ -316,8 +549,9 @@ fn create(app: &AppHandle, kind: &str, label: &str, route: &str) -> tauri::Resul
         .visible(SHOW_ON_CREATE && !matches!(kind, "mini" | "dropzone"))
         .focused(!matches!(kind, "mini" | "dropzone"));
     // HTML5 drag & drop (links from the browser) instead of Tauri's file-only handler, except in
-    // the Tools window: files dropped there need their paths, which only Tauri's handler gives.
-    let builder = if kind == "tools" {
+    // the Tools and Prism Send windows: files dropped there need their paths, which only Tauri's
+    // handler gives.
+    let builder = if kind == "tools" || kind == "send" {
         builder
     } else {
         builder.disable_drag_drop_handler()
@@ -356,6 +590,11 @@ fn create(app: &AppHandle, kind: &str, label: &str, route: &str) -> tauri::Resul
             back_to_own_size(&w, width, height);
         });
     }
+    #[cfg(windows)]
+    if kind != "dropzone" {
+        let w = window.clone();
+        let _ = app.run_on_main_thread(move || add_shadow(&w));
+    }
     if matches!(kind, "mini" | "dropzone") {
         place_bottom_right(&window, kind == "dropzone");
         if SHOW_ON_CREATE {
@@ -369,12 +608,17 @@ fn create(app: &AppHandle, kind: &str, label: &str, route: &str) -> tauri::Resul
     let fallback = window.clone();
     let what = label.to_string();
     std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(1500));
-        if !fallback.is_visible().unwrap_or(true) {
-            tracing::warn!("window {what} did not show itself; showing it");
-            let _ = fallback.show();
-            let _ = fallback.set_focus();
+        // One that has been there and hid itself again (the finished window while Windows asks
+        // about the file, #466) stays hidden.
+        for _ in 0..30 {
+            std::thread::sleep(Duration::from_millis(50));
+            if fallback.is_visible().unwrap_or(true) {
+                return;
+            }
         }
+        tracing::warn!("window {what} did not show itself; showing it");
+        let _ = fallback.show();
+        let _ = fallback.set_focus();
     });
     tracing::info!("opened window {label}");
     Ok(())
@@ -410,8 +654,9 @@ pub fn open_details(app: &AppHandle, id: &str) -> tauri::Result<()> {
     open(app, "details", Some(id))
 }
 
-/// The auto-opened progress popup — a distinct window kind from `open_details` so it never
-/// collides with (or gets reused by) a manually-opened full details window for the same item.
+/// The auto-opened progress popup: a simpler window than `open_details`, but the same download's
+/// window all the same. With its details window open there is no second one (#374), and the
+/// details asked for while it is open bring it forward (see `ONE_PER_DOWNLOAD`).
 pub fn open_progress(app: &AppHandle, id: &str) -> tauri::Result<()> {
     open(app, "progress", Some(id))
 }
@@ -432,6 +677,12 @@ const DISPOSE_AFTER: Duration = Duration::from_millis(800);
 /// complete" window), so there the window is hidden first and destroyed once nothing draws it.
 /// One opened again meanwhile (same label, shown again by `claim`) is kept.
 pub fn dispose(window: &WebviewWindow) {
+    // Windows: the next window of its kind opens where this one was last; a maximized one left
+    // the screen's top left corner, and the next one opened there, small.
+    if cfg!(windows) && window.is_maximized().unwrap_or(false) {
+        let _ = window.hide();
+        let _ = window.unmaximize();
+    }
     if cfg!(target_os = "macos") {
         let _ = window.hide();
         let w = window.clone();
@@ -493,15 +744,47 @@ pub fn show_main(app: &AppHandle) {
         // window always paints, so a hidden main window is replaced instead of shown again.
         Some(w) if cfg!(target_os = "linux") && !w.is_visible().unwrap_or(true) => {
             let _ = w.destroy();
-            create_main(app);
+            create_main(app, true);
         }
         Some(w) => {
             let _ = w.unminimize();
             let _ = w.show();
             let _ = w.set_focus();
         }
-        None => create_main(app),
+        None => create_main(app, true),
     }
+}
+
+/// Linux (#236): whether the main window gets the system's title bar. GTK gives a window one, or
+/// not, when it is created: added to a window created without one (the setting switched on while
+/// Prism runs), it left the window with no buttons at all on KDE Plasma Wayland. So on Linux the
+/// main window is created with the setting (see `main.rs` for the first one) and a change makes a
+/// new window instead of switching the frame of the one that is open.
+fn main_title_bar(app: &AppHandle) -> bool {
+    app.state::<Core>().settings().appearance.system_title_bar
+}
+
+/// Linux (#236): a main window whose title bar is not what the setting asks for is replaced by
+/// a new one created with it; a hidden one is only closed (opening Prism creates the new one).
+/// `show`: whether the new window is shown. Returns whether the window was replaced.
+pub fn match_main_title_bar(app: &AppHandle, show: bool) -> bool {
+    let Some(w) = app.get_webview_window("main") else {
+        return false;
+    };
+    let wanted = main_title_bar(app);
+    if w.is_decorated().unwrap_or(wanted) == wanted || CREATING_MAIN.load(Ordering::SeqCst) {
+        return false;
+    }
+    tracing::info!(
+        "the main window opens again {} the system's title bar",
+        if wanted { "with" } else { "without" }
+    );
+    let _ = w.destroy();
+    if show {
+        MAIN_WANTED.store(true, Ordering::SeqCst);
+        create_main(app, true);
+    }
+    true
 }
 
 /// A window's rectangle in physical pixels (only Windows fits windows into the work area).
@@ -651,8 +934,10 @@ fn saved_main_rect(app: &AppHandle) -> Option<Rect> {
     })
 }
 
-/// Creates the main window again from its configuration (it was closed while in the tray).
-fn create_main(app: &AppHandle) {
+/// Creates the main window again from its configuration (it was closed while in the tray, or, on
+/// Linux, its title bar changed). macOS and Linux show it at once when `show` is set; elsewhere
+/// the page shows it after its first paint.
+fn create_main(app: &AppHandle, show: bool) {
     if CREATING_MAIN.swap(true, Ordering::SeqCst) {
         return;
     }
@@ -675,7 +960,14 @@ fn create_main(app: &AppHandle) {
                 .find(|c| c.label == "main")
                 .cloned()
                 .ok_or(tauri::Error::WindowNotFound)?;
-            WebviewWindowBuilder::from_config(&app, &config)?.build()
+            let builder = WebviewWindowBuilder::from_config(&app, &config)?;
+            // Linux (#236): with the title bar the setting asks for, from the start.
+            let builder = if cfg!(target_os = "linux") {
+                builder.decorations(main_title_bar(&app))
+            } else {
+                builder
+            };
+            builder.build()
         })();
         CREATING_MAIN.store(false, Ordering::SeqCst);
         match built {
@@ -687,13 +979,13 @@ fn create_main(app: &AppHandle) {
                 }
                 restore_main(&app, &window);
                 // macOS and Linux show it now (see `SHOW_ON_CREATE`).
-                if SHOW_ON_CREATE {
+                if SHOW_ON_CREATE && show {
                     let _ = window.show();
                     let _ = window.set_focus();
                 }
                 // The page shows the window after its first paint; this is only a fallback.
                 std::thread::sleep(Duration::from_millis(1500));
-                if !window.is_visible().unwrap_or(true) {
+                if show && !window.is_visible().unwrap_or(true) {
                     let _ = window.show();
                     let _ = window.set_focus();
                 }
@@ -776,6 +1068,34 @@ mod tests {
     };
 
     #[test]
+    fn a_download_window_is_named_after_its_progress() {
+        use super::{download_title, percent};
+        use prism_core::model::Progress;
+        let p = |downloaded, size, fraction| Progress {
+            downloaded,
+            size,
+            fraction,
+            ..Default::default()
+        };
+        assert_eq!(percent(&p(39, Some(1000), None)), Some(3));
+        assert_eq!(percent(&p(1000, Some(1000), None)), Some(100));
+        assert_eq!(percent(&p(39, None, None)), None);
+        assert_eq!(percent(&p(39, Some(0), None)), None);
+        assert_eq!(percent(&p(0, None, Some(0.5))), Some(50));
+        assert_eq!(download_title("ubuntu.iso", Some(3)), "3% ubuntu.iso");
+        assert_eq!(download_title("ubuntu.iso", None), "ubuntu.iso");
+    }
+
+    #[test]
+    fn text_size_makes_windows_bigger_within_what_windows_offers() {
+        use super::text_factor;
+        assert_eq!(text_factor(None), 1.0);
+        assert_eq!(text_factor(Some(148)), 1.48);
+        assert_eq!(text_factor(Some(0)), 1.0);
+        assert_eq!(text_factor(Some(900)), 2.25);
+    }
+
+    #[test]
     fn a_window_that_fits_is_left_alone() {
         let window = Rect {
             x: 100,
@@ -843,6 +1163,60 @@ mod tests {
         } else {
             assert_eq!(state_label("capture-1f2e"), "capture-1f2e");
         }
+    }
+
+    #[test]
+    fn a_download_has_one_window_whichever_kind_is_asked_for() {
+        use super::{Claim, decide, same_window};
+        let labels = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            same_window("progress", Some("ab12")),
+            labels(&["progress-ab12", "details-ab12"])
+        );
+        assert_eq!(
+            same_window("details", Some("ab12")),
+            labels(&["details-ab12", "progress-ab12"])
+        );
+        // Other windows stand only for themselves.
+        assert_eq!(
+            same_window("complete", Some("ab12")),
+            labels(&["complete-ab12"])
+        );
+        assert_eq!(same_window("addurl", None), labels(&["addurl"]));
+
+        // #374: the download's progress window is open; its details (a double click in the list
+        // after reopening the main window) bring that one forward instead of a second window.
+        let open = ["progress-ab12".to_string()];
+        let is_open = |l: &str| open.iter().any(|o| o == l);
+        assert_eq!(
+            decide(&same_window("details", Some("ab12")), is_open, &[]),
+            Claim::Show("progress-ab12".into())
+        );
+        // …and the download starting again doesn't open one beside its details window.
+        let open = ["details-ab12".to_string()];
+        let is_open = |l: &str| open.iter().any(|o| o == l);
+        assert_eq!(
+            decide(&same_window("progress", Some("ab12")), is_open, &[]),
+            Claim::Show("details-ab12".into())
+        );
+        // One being built (not registered yet) is waited for, whichever kind it is.
+        assert_eq!(
+            decide(
+                &same_window("details", Some("ab12")),
+                |_| false,
+                &labels(&["progress-ab12"])
+            ),
+            Claim::Busy
+        );
+        // Another download's windows don't count.
+        assert_eq!(
+            decide(
+                &same_window("progress", Some("ab12")),
+                |l| l == "details-cd34",
+                &labels(&["progress-cd34"])
+            ),
+            Claim::Build
+        );
     }
 
     #[test]

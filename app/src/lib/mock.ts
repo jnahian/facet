@@ -166,18 +166,20 @@ function demoParam(name: string): string | null {
 }
 
 const settings: Settings = {
-  general: { launchAtStartup: true, startMinimized: false, closeToTray: true, hideTrayIcon: false, showCaptureDialog: true, skipDialogForCategorized: false, showProgressWindow: false, progressWindowInBackgroundOnly: false, showCompletionDialog: true, notifications: true, confirmDelete: true, useTrash: true, checkUpdates: true, language: "", removeDeletedFiles: false, hideDockIcon: false },
-  appearance: { theme: (demoParam("theme") as "dark" | "light" | null) ?? "system", accent: "prism", density: demoParam("density") === "compact" ? "compact" : "comfortable", motion: "system", reduceTransparency: false, windowMaterial: false, visibleColumns: ["name", "size", "status", "progress", "speed", "eta", "added"], compactView: demoParam("compact") === "1", showCategories: true },
-  downloads: { defaultDir: "C:\\Users\\you\\Downloads", useCategoryFolders: true, defaultConnections: 8, maxConnections: 32, conflict: "ask", maxRetries: 20, maxSimultaneous: 0, speedLimit: 5 * MB, speedLimiterEnabled: false, verifyChecksums: true, autoStart: true, useServerTimestamp: false },
+  general: { launchAtStartup: true, startMinimized: false, closeToTray: true, hideTrayIcon: false, showCaptureDialog: true, skipDialogForCategorized: false, showProgressWindow: false, progressWindowInBackgroundOnly: false, showCompletionDialog: true, completionWindowInBackgroundOnly: false, notifications: true, confirmDelete: true, useTrash: true, checkUpdates: true, language: "", removeDeletedFiles: false, hideDockIcon: false },
+  appearance: { theme: (demoParam("theme") as "dark" | "light" | null) ?? "system", accent: "prism", density: demoParam("density") === "compact" ? "compact" : "comfortable", motion: "system", reduceTransparency: false, windowMaterial: false, lightweight: demoParam("lightweight") === "1", visibleColumns: ["name", "size", "status", "progress", "speed", "eta", "added"], compactView: demoParam("compact") === "1", showCategories: true },
+  downloads: { defaultDir: "C:\\Users\\you\\Downloads", useCategoryFolders: true, defaultConnections: 8, maxConnections: 32, conflict: "ask", maxRetries: 20, maxSimultaneous: 0, speedLimit: 5 * MB, speedLimiterEnabled: false, verifyChecksums: true, autoStart: true, useServerTimestamp: false, markOfTheWeb: true, openWhenFinished: false, openTypes: ["pdf"], secondaryAction: { type: "later" } },
+  archives: { autoExtract: false, deleteAfter: false, passwords: [] },
   connection: { userAgent: "", connectTimeoutSecs: 15, readTimeoutSecs: 30, httpVersion: "http1", maxConnectionsPerHost: 0 },
-  proxy: { mode: "system", address: "", username: "", password: "", bypass: [] },
-  capture: { enabled: true, extensions: ["zip", "rar", "7z", "exe", "msi", "iso", "mp4", "mkv", "mp3", "pdf"], mimeTypes: ["application/octet-stream"], excludedSites: ["*.update.microsoft.com"], minSizeKb: 0, bypassKey: "alt", videoButton: true, videoMinDurationSecs: 0 },
+  proxy: { mode: "system", address: "", username: "", password: "", bypass: [], torrents: false },
+  capture: { enabled: true, extensions: ["zip", "rar", "7z", "exe", "msi", "iso", "mp4", "mkv", "mp3", "pdf"], mimeTypes: ["application/octet-stream"], excludedSites: ["*.update.microsoft.com"], minSizeKb: 0, bypassKey: "alt", holdToCapture: false, videoButton: true, videoMinDurationSecs: 0 },
   sounds: { enabled: true, onComplete: true, onFailed: true, onQueueDone: true, volume: 0.6, completeSound: "classic", customComplete: "", customFailed: "", customQueue: "" },
   clipboard: { monitor: true, ask: true },
   grabber: { defaultDepth: 2, maxPages: 2000, concurrentRequests: 6, respectRobots: true },
   antivirus: { enabled: false, kind: "auto", command: "", args: "", extensions: [] },
   video: { ytdlpPath: "", ffmpegPath: "", autoUpdate: true, preferredHeight: 1080, container: "mp4", audioFormat: "m4a", embedSubtitles: false, subtitleLangs: "en.*", embedThumbnail: true, embedMetadata: true, embedChapters: true, sponsorblock: "off", accelerate: true, cookiesFromBrowser: "", fileTemplate: "%(title)s [%(id)s].%(ext)s", numberPlaylistVideos: false },
   huggingFace: { endpoint: "", token: "", folder: "" },
+  hiddenStatisticsSites: [],
   shortcuts: {},
   // The demo bootstrap version: "What's new" opens with ?sheet=whatsnew, or by itself with ?lastseen=1.0.9 (an update).
   lastSeenVersion: (typeof location === "undefined" ? null : new URLSearchParams(location.search).get("lastseen")) ?? "1.2.11",
@@ -280,6 +282,7 @@ setInterval(tick, 250);
 
 let captureSeq = 0;
 let itemSeq = 0;
+let categorySeq = 0;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const captures: Record<string, CaptureInfo> = {};
 const batches: Record<string, BatchInfo> = {};
@@ -310,7 +313,10 @@ function newItem(fileName: string, url: string, size: number | null, category: s
 }
 
 function startStatus(mode: StartMode): Partial<DownloadItem> {
-  return mode.type === "now" ? { status: "downloading" } : mode.type === "queue" ? { status: "queued", queueId: mode.queueId } : { status: "idle" };
+  if (mode.type === "now") return { status: "downloading" };
+  if (mode.type === "later") return { status: "idle" };
+  const running = queues.find((q) => q.id === mode.queueId)?.running;
+  return { status: running ? "queued" : "idle", queueId: mode.queueId };
 }
 
 function categoryFor(name: string): string {
@@ -822,6 +828,8 @@ const commands: Record<string, (args: Record<string, unknown>) => unknown> = {
       files: files.map(([path, size], index) => ({ index, path, size })),
     };
   },
+  torrent_files: async () => ({ meta: await commands.inspect_torrent({}), selected: [0, 2, 3, 4] }),
+  set_torrent_files: () => undefined,
   native_material: () => true,
   media_inspect: async ({ paths }) => {
     await sleep(350);
@@ -938,7 +946,15 @@ const commands: Record<string, (args: Record<string, unknown>) => unknown> = {
       emit({ type: "itemUpdated", payload: { ...items[id] } });
     }
   },
-  extract_item: () => undefined,
+  extract_item: ({ id }) => {
+    const item = items[id as string];
+    const folder = item ? `${item.saveDir}\\${item.fileName.replace(/\.(zip|7z|rar|tar(\.\w+)?|tgz)$/i, "")}` : null;
+    if (item) {
+      item.request = { ...(item.request ?? {}), archive: { state: "extracted", folder: folder ?? undefined } };
+      emit({ type: "itemUpdated", payload: { ...item } });
+    }
+    return { folder, reason: null, detail: null, skipped: 0 };
+  },
   video_file_exists: () => false,
   missing_files: () => [],
   // Settings › Statistics: thirty days of made-up history, the same on every visit.
@@ -989,7 +1005,8 @@ const commands: Record<string, (args: Record<string, unknown>) => unknown> = {
     return [...queues];
   },
   upsert_category: ({ category }) => {
-    const c = category as Category;
+    const requested = category as Category;
+    const c = requested.id ? requested : { ...requested, id: `custom-category-${++categorySeq}` };
     const i = categories.findIndex((x) => x.id === c.id);
     if (i >= 0) categories[i] = c;
     else categories.push(c);

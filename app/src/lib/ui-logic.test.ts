@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { fitColumns, gridTemplate, minRowWidth, moveColumn, resolveColumns, toggleColumn } from "./columns";
-import { bytesToBase64, categoryForFiles, extractUrls, fileVisual, isTorrentLink, looksLikeUrl, matchesFilter, middleTruncate, progressOf, statusView } from "./present";
+import { fitColumns, gridTemplate, minRowWidth, moveColumn, resizeEdge, resolveColumns, toggleColumn } from "./columns";
+import { bytesToBase64, categoryForFiles, connectionsUnknown, extractUrls, fileVisual, isTorrentLink, looksLikeUrl, matchesFilter, middleTruncate, progressOf, statusView, toggledSpeedLimit } from "./present";
 import { Ring, smoothPath } from "./ring";
 import { hexDecode, hexEncode, parseRoute } from "./route";
 import { clickSelect, dragSelect, moveSelect } from "./selection";
 import { buildTree, nodeState } from "./tree";
-import type { DownloadItem } from "./types";
+import type { DownloadItem, SegmentInfo } from "./types";
 
 const item = (over: Partial<DownloadItem> = {}): DownloadItem => ({
   id: "a",
@@ -25,6 +25,17 @@ const item = (over: Partial<DownloadItem> = {}): DownloadItem => ({
   position: 0,
   mirrors: [],
   ...over,
+});
+
+describe("connectionsUnknown", () => {
+  it("only for a running video whose connections nobody reports (#484)", () => {
+    const seg = { start: 0, end: 10, pos: 5, state: "active", speed: 1 } as SegmentInfo;
+    expect(connectionsUnknown("video", "downloading", [])).toBe(true);
+    expect(connectionsUnknown("video", "downloading", [seg])).toBe(false);
+    expect(connectionsUnknown("video", "downloading", undefined)).toBe(false);
+    expect(connectionsUnknown("video", "paused", [])).toBe(false);
+    expect(connectionsUnknown("http", "downloading", [])).toBe(false);
+  });
 });
 
 describe("route", () => {
@@ -85,6 +96,18 @@ describe("selection", () => {
 });
 
 describe("columns", () => {
+  it("resizing moves only the dragged edge, taking room from the columns it moves towards", () => {
+    const cols = resolveColumns(["name", "size", "status", "progress"]);
+    const w = [300, 84, 150, 210]; // name (on screen), size, status, progress
+    // Status' edge: progress gives up what status gains, size stays.
+    expect(resizeEdge(cols, 2, w, 40)).toEqual({ size: 84, status: 190, progress: 170 });
+    // The name's edge: size gives up its 20 px above its minimum, then status the rest.
+    expect(resizeEdge(cols, 0, w, 50)).toEqual({ size: 64, status: 120, progress: 210 });
+    // Back to the left: size, then the name down to the room it keeps (220), give way to status.
+    expect(resizeEdge(cols, 1, w, -100)).toEqual({ size: 64, status: 250, progress: 210 });
+    // Never past every column's minimum: the edge stops.
+    expect(resizeEdge(cols, 2, w, 1000)).toEqual({ size: 84, status: 240, progress: 120 });
+  });
   it("follows the saved order and always shows the name", () => {
     expect(resolveColumns(["speed", "size"]).map((c) => c.key)).toEqual(["name", "speed", "size"]);
     expect(resolveColumns(["size", "name", "size", "bogus", "eta"]).map((c) => c.key)).toEqual(["size", "name", "eta"]);
@@ -130,6 +153,14 @@ describe("columns", () => {
 });
 
 describe("present", () => {
+  it("starts the per-download limit at the saved rate and clears it when switched off (#346)", () => {
+    expect(toggledSpeedLimit(true, 800 * 1024)).toBe(800 * 1024);
+    expect(toggledSpeedLimit(false, 800 * 1024)).toBe(0);
+  });
+  it("falls back to 2 MB/s when the saved rate is unlimited or unavailable", () => {
+    expect(toggledSpeedLimit(true, 0)).toBe(2 * 1024 * 1024);
+    expect(toggledSpeedLimit(true, undefined)).toBe(2 * 1024 * 1024);
+  });
   it("status and progress", () => {
     expect(statusView(item({ status: "failed", error: "403 Forbidden" })).detail).toBe("403 Forbidden");
     expect(statusView(item(), { id: "a", status: "paused", downloaded: 1, speed: 0, connections: 0 }).label).toBe("Paused");

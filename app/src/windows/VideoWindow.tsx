@@ -1,16 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Checkbox, Segmented, Switch, TextField } from "../components/Controls";
+import { Checkbox, Segmented, Select, Switch, TextField } from "../components/Controls";
 import { RecentDirs } from "../components/RecentDirs";
-import { openMenuAt } from "../components/MenuHost";
+import { SecondaryDownloadButton } from "../components/SecondaryDownloadButton";
 import { PartPicker } from "../components/PartPicker";
 import { WindowFrame } from "../components/WindowFrame";
 import { Icon } from "../design/icons";
 import { api, onCoreEvent, type PlaylistEntry, type VideoChoice, type VideoProbe } from "../lib/api";
 import { formatBytes, formatClock, hostOf } from "../lib/format";
-import { autoSubtitleFor, noSubtitlesFor, splitLangs, trackLangs } from "../lib/subtitles";
-import { t, tk } from "../lib/i18n";
+import { autoSubtitleFor, noSubtitlesFor, subtitleFiles, splitLangs, trackLangs } from "../lib/subtitles";
+import { getLocale, t, tk } from "../lib/i18n";
+import { patchSettings } from "../lib/actions";
+import { opensByDefault } from "../lib/openTypes";
 import { useApp } from "../lib/store";
-import { displayName } from "../lib/present";
 import type { SniffedStream, StartMode, VideoCapture, VideoSection } from "../lib/types";
 import { attempt, toast } from "../lib/ui";
 import { MIN_PART, defaultRange, formatRange, isWhole, ltr, partSize, timelineLength } from "../lib/videoPart";
@@ -37,9 +38,27 @@ export const PLAYLIST_CHOICES: VideoChoice[] = [
   preset("v480", "video", "480p", tk("smaller files"), { height: 480 }),
   preset("v360", "video", "360p", tk("smaller files"), { height: 360 }),
   preset("a-mp3", "audio", "MP3", "320 kbps", { audioFormat: "mp3", audioBitrateKbps: 320 }),
+  preset("a-m4a", "audio", "M4A", "", { audioFormat: "m4a" }),
+  preset("a-opus", "audio", "Opus", "", { audioFormat: "opus" }),
+  preset("a-flac", "audio", "FLAC", "", { audioFormat: "flac" }),
 ];
 
-type Format = "mp4" | "mp3";
+type Format = "mp4" | "audio";
+
+/** An audio format's name as the buttons show it. */
+const audioName = (f: string | null | undefined) => (f === "opus" ? "Opus" : (f || "mp3").toUpperCase());
+
+/** The audio-only rows (#315): the format as the label, what the file holds underneath. */
+function audioRow(c: VideoChoice): VideoChoice {
+  const kbps = c.audioBitrateKbps;
+  const detail =
+    c.audioFormat === "flac"
+      ? t("Lossless, smaller than WAV")
+      : kbps
+        ? `${c.audioFormat === "m4a" ? "AAC " : ""}${kbps} kbps`
+        : t("Original quality, not converted");
+  return { ...c, label: audioName(c.audioFormat), subLabel: detail };
+}
 type Extent = "whole" | "part";
 
 /** The video's id where its address has it (prism-core `video_id`: YouTube links). */
@@ -82,8 +101,8 @@ function videoFileStem(template: string, title: string, pageUrl: string): string
   return safe || "download";
 }
 
-/** The simple model: MP4 at a chosen quality, or MP3 audio only. */
-function splitChoices(all: VideoChoice[]): { video: VideoChoice[]; mp3: VideoChoice | undefined } {
+/** The simple model: MP4 at a chosen quality, or audio only in one of its formats. */
+function splitChoices(all: VideoChoice[]): { video: VideoChoice[]; audio: VideoChoice[] } {
   const seen = new Set<string>();
   const video = all.filter((c) => {
     if (c.kind !== "video") return false;
@@ -92,8 +111,24 @@ function splitChoices(all: VideoChoice[]): { video: VideoChoice[]; mp3: VideoCho
     seen.add(key);
     return true;
   });
-  const mp3 = all.find((c) => c.kind === "audio" && c.audioFormat === "mp3") ?? all.find((c) => c.kind === "audio");
-  return { video, mp3 };
+  const formats = new Set<string>();
+  const audio = all.filter((c) => {
+    if (c.kind !== "audio") return false;
+    const f = c.audioFormat ?? "";
+    if (formats.has(f)) return false;
+    formats.add(f);
+    return true;
+  });
+  return { video, audio };
+}
+
+/** "de-DE" as the interface's language names it: "German (Germany)". */
+function languageName(code: string): string {
+  try {
+    return new Intl.DisplayNames([getLocale()], { type: "language" }).of(code) ?? code;
+  } catch {
+    return code;
+  }
 }
 
 /** The tools' names as `toolsProgress` gives them. */
@@ -106,6 +141,10 @@ export default function VideoWindow({ id }: { id: string }) {
   const [error, setError] = useState("");
   const [choice, setChoice] = useState<string>("");
   const [format, setFormat] = useState<Format>("mp4");
+  // The sound's language, when the video has several (#476); "" is the original one.
+  const [audioLang, setAudioLang] = useState("");
+  // The audio-only format (#315): the one picked in the browser's menu, else Settings' own.
+  const [audioId, setAudioId] = useState("");
   const [more, setMore] = useState(false);
   const [entries, setEntries] = useState<Set<string>>(new Set());
   const [subs, setSubs] = useState(settings?.video.embedSubtitles ?? false);
@@ -123,6 +162,8 @@ export default function VideoWindow({ id }: { id: string }) {
   const [range, setRange] = useState<VideoSection | null>(null);
   // The file name as typed; `null` until the user changes it.
   const [typedName, setTypedName] = useState<string | null>(null);
+  // "Open when finished" for a single video (#391): as Settings › Downloads says, until ticked.
+  const [openChoice, setOpenChoice] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   // The container set in Settings › Video & streams (MP4, MKV or WebM).
   const container = (["mp4", "mkv", "webm"] as const).find((c) => c === settings?.video.container) ?? "mp4";
@@ -155,9 +196,12 @@ export default function VideoWindow({ id }: { id: string }) {
         if (p.kind === "video") {
           const pref = settings?.video.preferredHeight ?? 1080;
           const pick = p.choices.find((x) => x.kind === "video" && (x.height ?? 0) <= pref) ?? p.choices[0];
-          // A quality picked in the browser's menu comes picked here; "Audio only" opens on MP3.
+          // A quality or audio format picked in the browser's menu comes picked here.
           const pre = c.preselected ? p.choices.find((x) => x.id === c.preselected) : undefined;
-          if (pre?.kind === "audio") setFormat("mp3");
+          if (pre?.kind === "audio") {
+            setFormat("audio");
+            setAudioId(pre.id);
+          }
           setChoice((pre && pre.kind !== "audio" ? pre.id : pick?.id) ?? "");
         } else {
           // The preferred quality from Settings, or the closest preset below it (#99).
@@ -173,17 +217,31 @@ export default function VideoWindow({ id }: { id: string }) {
   }, [id, settings?.video.preferredHeight]);
 
   const choices = probe?.kind === "video" ? probe.choices : PLAYLIST_CHOICES;
-  const { video, mp3 } = useMemo(() => splitChoices(choices), [choices]);
-  const picked = format === "mp3" ? mp3 : video.find((c) => c.id === choice) ?? video[0];
+  const { video, audio } = useMemo(() => splitChoices(choices), [choices]);
+  const audioPicked =
+    audio.find((c) => c.id === audioId) ?? audio.find((c) => c.audioFormat === (settings?.video.audioFormat ?? "m4a")) ?? audio[0];
+  const audioLabel = audioName(audioPicked?.audioFormat);
+  const picked = format === "audio" ? audioPicked : video.find((c) => c.id === choice) ?? video[0];
+  const oneAtATime = probe?.kind === "playlist" && oneByOne;
+  // #375: remembered in Settings › Video for the next playlist.
+  const [plistFolder, setPlistFolder] = useState(settings?.video.playlistFolder ?? false);
+  const choosePlistFolder = (v: boolean) => {
+    setPlistFolder(v);
+    void patchSettings({ video: { playlistFolder: v } });
+  };
   // The core sends a list of tracks; its indexes were shown as languages (#257).
   const subLangs = useMemo(() => (probe?.kind === "video" ? trackLangs(probe.subtitles, false) : []), [probe]);
   const autoLangs = useMemo(() => (probe?.kind === "video" ? trackLangs(probe.subtitles, true) : []), [probe]);
+  // The subtitles on their own (#435).
+  const subFiles = useMemo(() => (probe?.kind === "video" ? subtitleFiles(probe.subtitles, splitLangs(settings?.video.subtitleLangs ?? "en.*")) : []), [probe, settings?.video.subtitleLangs]);
+  const [subLang, setSubLang] = useState("");
+  const subFile = subFiles.find((f) => f.lang === subLang) ?? subFiles[0];
   const named = (probe?.kind === "video" ? probe.title : probe?.kind === "playlist" ? probe.title : null) ?? cap?.title;
   // The English fallback goes to the core; only the shown one is translated.
   const title = named ?? "Video";
   // A single video can be renamed (#94); the format decides the extension, as in the core.
   const stem = cap ? videoFileStem(settings?.video.fileTemplate ?? "", title, cap.pageUrl) : "";
-  const ext = format === "mp3" ? (picked?.audioFormat ?? "mp3") : container;
+  const ext = format === "audio" ? (picked?.audioFormat ?? "mp3") : container;
   const fileName = typedName?.trim();
   // The same file already in the folder (#108): ask, as the download dialog does.
   const [exists, setExists] = useState(false);
@@ -194,7 +252,7 @@ export default function VideoWindow({ id }: { id: string }) {
     let live = true;
     const timer = setTimeout(() => {
       api
-        .videoFileExists(dir.trim() || undefined, target, format === "mp3")
+        .videoFileExists(dir.trim() || undefined, target, format === "audio")
         .then((e) => live && setExists(!!e))
         .catch(() => live && setExists(false));
     }, 250);
@@ -235,10 +293,10 @@ export default function VideoWindow({ id }: { id: string }) {
       api.confirmVideo({
         captureId: cap.id,
         pageUrl: cap.pageUrl,
-        choice: picked,
+        choice: audioLang ? { ...picked, audioLang } : picked,
         options: {
           container,
-          audioFormat: "mp3",
+          audioFormat: picked.audioFormat ?? "mp3",
           embedSubtitles: subs,
           writeSubtitles: saveSubs,
           subtitleFormat: subFormat,
@@ -257,16 +315,28 @@ export default function VideoWindow({ id }: { id: string }) {
           probe?.kind === "playlist"
             ? probe.entries.flatMap((e, i) => (entries.has(e.url) ? [{ url: e.url, title: e.title ?? null, index: i + 1 }] : []))
             : [],
-        oneAtATime: probe?.kind === "playlist" && oneByOne,
+        oneAtATime,
+        playlistFolder: probe?.kind === "playlist" ? plistFolder : undefined,
         section: section ?? undefined,
         fileName: probe?.kind === "video" && fileName && fileName !== stem ? fileName : undefined,
         conflict: exists ? conflict : undefined,
+        openWhenFinished: probe?.kind === "video" ? (openChoice ?? undefined) : undefined,
         mode,
       }),
       t("Could not add the video"),
     );
     setBusy(false);
     if (n !== undefined) void win.close();
+  };
+  const onlySubtitles = async () => {
+    if (!cap || !subFile) return;
+    setBusy(true);
+    const n = await attempt(
+      api.addSubtitles({ url: subFile.url, fileName: `${fileName || stem}.${subFile.lang}.${subFile.ext}`, referer: cap.pageUrl, saveDir: dir.trim() || undefined }),
+      t("Could not add the download"),
+    );
+    setBusy(false);
+    if (n !== undefined) cancel();
   };
   const cancel = () => {
     if (cap) void api.cancelVideo(cap.id);
@@ -322,6 +392,13 @@ export default function VideoWindow({ id }: { id: string }) {
             </Checkbox>
           </div>
         )}
+        {probe?.kind === "playlist" && (
+          <div className="vopt vopt--plist">
+            <Checkbox checked={plistFolder} onChange={choosePlistFolder}>
+              {t("Put playlists in their own folder")}
+            </Checkbox>
+          </div>
+        )}
 
         {probe && (
           <div className="vformat">
@@ -331,7 +408,7 @@ export default function VideoWindow({ id }: { id: string }) {
               onChange={setFormat}
               options={[
                 { value: "mp4", label: t("{format} video", { format: containerName }) },
-                { value: "mp3", label: t("MP3 audio") },
+                { value: "audio", label: t("Audio only") },
               ]}
             />
             {canCut && (
@@ -357,15 +434,30 @@ export default function VideoWindow({ id }: { id: string }) {
             ))}
           </div>
         )}
-        {probe && format === "mp3" && mp3 && (
-          <div className="choices" role="radiogroup" aria-label={t("Audio")}>
-            <div className="qsec">{t("Audio only")}</div>
-            <ChoiceRow c={{ ...mp3, label: "MP3", subLabel: `320 kbps${mp3.estSize ? ` · ~${formatBytes(mp3.estSize)}` : ""}` }} on onPick={() => undefined} />
+        {probe && format === "audio" && audio.length > 0 && (
+          <div className="choices" role="radiogroup" aria-label={t("Audio format")}>
+            <div className="qsec">{t("Audio format")}</div>
+            {audio.map((c) => (
+              <ChoiceRow key={c.id} c={audioRow(c)} on={c.id === audioPicked?.id} onPick={() => setAudioId(c.id)} />
+            ))}
           </div>
         )}
 
         {probe && (
           <div className="vopts">
+            {probe.kind === "video" && (probe.audioLanguages?.length ?? 0) > 1 && (
+              <div className="vopt">
+                <span>
+                  <Icon name="music" size={15} /> {t("Audio language")}
+                </span>
+                <Select
+                  label={t("Audio language")}
+                  value={audioLang || probe.audioLanguages![0]!}
+                  onChange={(v) => setAudioLang(v === probe.audioLanguages![0] ? "" : v)}
+                  options={probe.audioLanguages!.map((code, i) => ({ value: code, label: i ? languageName(code) : `${languageName(code)} · ${t("Original")}` }))}
+                />
+              </div>
+            )}
             {probe.kind === "video" && (
               <div className="vopt">
                 <span>
@@ -381,13 +473,21 @@ export default function VideoWindow({ id }: { id: string }) {
                 <Icon name="folder" size={15} /> {t("Save to")}
               </span>
               <div className="withbtn">
-                <TextField value={dir} onChange={setDir} label={t("Save folder")} placeholder={format === "mp3" ? t("Music folder (default)") : t("Video folder (default)")} />
+                <TextField value={dir} onChange={setDir} label={t("Save folder")} placeholder={format === "audio" ? t("Music folder (default)") : t("Video folder (default)")} />
                 <button type="button" className="btn" onClick={async () => setDir((await pickFolder(dir)) ?? dir)}>
                   {t("Browse…")}
                 </button>
                 <RecentDirs current={dir} onPick={setDir} />
               </div>
             </div>
+            {probe.kind === "video" && (
+              <div className="vopt">
+                <span>
+                  <Icon name="open-file" size={15} /> {t("Open when finished")}
+                </span>
+                <Switch checked={openChoice ?? opensByDefault(`${stem || "video"}.${ext}`, settings?.downloads)} onChange={setOpenChoice} label={t("Open when finished")} />
+              </div>
+            )}
             {exists && !section && (
               <div className="conflict">
                 <Icon name="warning" size={16} className="text-warning" />
@@ -458,6 +558,24 @@ export default function VideoWindow({ id }: { id: string }) {
                 </span>
               </div>
             )}
+            {subFile && (
+              <div className="vopt">
+                <span>
+                  <Icon name="subtitle" size={15} /> {t("Only the subtitles")}
+                </span>
+                <div className="inline">
+                  <Select
+                    label={t("Only the subtitles")}
+                    value={subFile.lang}
+                    onChange={setSubLang}
+                    options={subFiles.map((f) => ({ value: f.lang, label: f.auto ? `${languageName(f.lang)} · ${t("Automatic")}` : languageName(f.lang) }))}
+                  />
+                  <button type="button" className="btn btn--sm" disabled={busy} onClick={() => void onlySubtitles()}>
+                    {t("Download")}
+                  </button>
+                </div>
+              </div>
+            )}
             <div className="vopt">
               <span>
                 <Icon name="thumbnail" size={15} /> {t("Embed")}
@@ -500,32 +618,24 @@ export default function VideoWindow({ id }: { id: string }) {
           {t("Cancel")}
         </button>
         <span className="spacer" />
-        <div className="split">
-          <button type="button" className="btn" disabled={!picked || busy} onClick={() => confirm({ type: "later" })}>
-            {t("Later")}
-          </button>
-          <button
-            type="button"
-            className="btn"
-            aria-label={t("Add to queue")}
-            disabled={!picked || busy}
-            onClick={(e) => openMenuAt(e.currentTarget, [{ heading: t("Add to queue") }, ...useApp.getState().queues.map((q) => ({ label: displayName(q.name), icon: "queue" as const, onSelect: () => void confirm({ type: "queue", queueId: q.id }) }))])}
-          >
-            <Icon name="chevron-down" size={13} strokeWidth={2.2} />
-          </button>
-        </div>
+        <SecondaryDownloadButton
+          disabled={!picked || busy}
+          onStart={confirm}
+          shortLater
+          queueUnavailableReason={oneAtATime ? t("Turn off One at a time to choose a queue") : undefined}
+        />
         <button type="button" className="btn btn--primary" disabled={!picked || busy || (probe?.kind === "playlist" && !entries.size)} onClick={() => confirm({ type: "now" })}>
           <Icon name="download" size={15} />
           {probe?.kind === "playlist"
-            ? format === "mp3"
-              ? t("Download {number} as MP3", { number: entries.size })
+            ? format === "audio"
+              ? t("Download {number} as {format}", { number: entries.size, format: audioLabel })
               : t("Download {count} videos", { count: entries.size })
             : section
-              ? format === "mp3"
-                ? t("Download {range} · {format}", { range: ltr(formatRange(section)), format: "MP3" })
+              ? format === "audio"
+                ? t("Download {range} · {format}", { range: ltr(formatRange(section)), format: audioLabel })
                 : t("Download {range} · {quality} {format}", { range: ltr(formatRange(section)), quality: quality(picked), format: containerName })
-              : format === "mp3"
-                ? t("Download MP3")
+              : format === "audio"
+                ? t("Download {format}", { format: audioLabel })
                 : picked
                   ? t("Download {quality} {format}", { quality: quality(picked), format: containerName })
                   : t("Download")}

@@ -175,6 +175,11 @@
 .panel__conn { padding: 0 16px 10px; overflow-y: auto; min-height: 0; }
 .panel__speed { border-inline-start: 1px solid var(--divider); padding: 0 16px 12px 14px; display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow: hidden; }
 .panel__speed .chart { flex: 1; min-height: 100px; }
+.details .panel--single .panel__speed { border-inline-start: 0; padding: 0 16px 10px; gap: 8px; }
+.details .panel--single .panel__speed .chart { min-height: 0; }
+.ph.ph--tabs { justify-content: flex-start; gap: 2px; margin-inline-start: -10px; flex: none; }
+.ph--tabs .pane__tab { height: 100%; }
+.ph--tabs .pane__tab.on::after { bottom: 3px; }
 .ph { display: flex; align-items: center; justify-content: space-between; height: 36px; font-size: 12px; font-weight: 600; color: var(--text-secondary); }
 .ph span { font-weight: 400; font-size: 11px; color: var(--text-tertiary); }
 .details .sstats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -206,6 +211,7 @@
 
 /* ---- drop zone -------------------------------------------------------------------- */
 .dropzone-frame { border-radius: 50%; }
+.dropzone-frame::after { display: none; }
 .dropzone { position: absolute; inset: 0; display: grid; place-items: center; border-radius: 50%; transition: transform var(--dur-base) var(--ease-spring), box-shadow var(--dur-base) var(--ease-standard); }
 .dropzone.is-over { transform: scale(0.94); box-shadow: inset 0 0 0 3px var(--accent), 0 0 24px rgb(var(--accent-rgb) / 0.6); }
 .dropzone.is-over .logo-mark { animation: prism-pulse 1s var(--ease-in-out) infinite; }
@@ -357,3 +363,8 @@
 .complete__path.is-draggable:hover .complete__grip { opacity: 0.9; }
 .complete__tools { display: flex; align-items: center; gap: 4px; margin: -8px 22px 12px; }
 .complete__tools .btn { color: var(--text-secondary); }
+.complete__archive { gap: 8px; min-width: 0; font-size: 12px; }
+.complete__archive .check { flex: none; }
+.complete__note { min-width: 0; color: var(--text-tertiary); }
+.complete__pw { flex: 1; min-width: 0; }
+.complete__pw .input { height: 28px; }

@@ -54,19 +54,32 @@ fn host_present(host: &std::path::Path) -> bool {
     host.exists() || std::fs::symlink_metadata(host).is_ok()
 }
 
+/// Where registration writes and checks. A Store install keeps the browsers' manifests in its
+/// LocalCache folder (see `packaged::native_messaging_dir`); other builds use the defaults.
+fn locations() -> Locations {
+    Locations {
+        manifest_dir: crate::packaged::native_messaging_dir(),
+        ..Locations::default()
+    }
+}
+
 /// Register the host for every supported browser (idempotent).
 pub fn register() -> Result<serde_json::Value, String> {
     let host = host_path();
     if !host_present(&host) {
         return Err(format!("Native host not found at {}", host.display()));
     }
-    registration::register(&RegisterOptions::new(&host)).map_err(|e| e.to_string())?;
+    let opts = RegisterOptions {
+        locations: locations(),
+        ..RegisterOptions::new(&host)
+    };
+    registration::register(&opts).map_err(|e| e.to_string())?;
     Ok(status())
 }
 
 pub fn status() -> serde_json::Value {
     let host = host_path();
-    let browsers = registration::status(&Browser::ALL, &host, &Locations::default());
+    let browsers = registration::status(&Browser::ALL, &host, &locations());
     serde_json::json!({
         "hostExists": host_present(&host),
         "hostPath": host,
@@ -266,13 +279,14 @@ fn launch(browser: &str, url: Option<&str>) -> std::io::Result<()> {
     };
     let mut last = std::io::Error::from(std::io::ErrorKind::NotFound);
     for exe in candidates {
-        match std::process::Command::new(exe)
-            .args(url)
+        let mut cmd = std::process::Command::new(exe);
+        cmd.args(url)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-        {
+            .stderr(std::process::Stdio::null());
+        // The browser with the system's libraries, not the AppImage's (#343).
+        prism_core::platform::use_system_env(&mut cmd);
+        match cmd.spawn() {
             Ok(mut child) => {
                 // Reap it (a browser that hands the URL to a running instance exits at once).
                 std::thread::spawn(move || child.wait());

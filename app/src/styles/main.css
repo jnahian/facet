@@ -35,7 +35,10 @@
 .nav[data-more-above][data-more-below] { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 28px, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(to bottom, transparent, #000 28px, #000 calc(100% - 36px), transparent); }
 .sidebar .side-item { width: 100%; text-align: start; }
 .sidebar .side-item .count { margin-inline-end: -4px; }
+.sidebar .side-beta { margin-inline-start: auto; font-size: 9.5px; letter-spacing: 0.04em; text-transform: uppercase; padding-block: 0; }
+.sidebar[data-collapsed] .side-beta { display: none; }
 .side-section { padding: 14px 6px 5px 10px; display: flex; align-items: center; justify-content: space-between; }
+.side-divider { height: 1px; margin: 12px 10px 6px; background: var(--divider); }
 .side-section__add { width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; color: var(--text-tertiary); opacity: 0.8; }
 .side-section__add:hover { background: var(--state-hover); color: var(--text-primary); opacity: 1; }
 .q-live { color: var(--accent); font-size: var(--text-xs); font-weight: 600; display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
@@ -47,7 +50,7 @@
 .speedcard__val { font-size: 22px; font-weight: 600; letter-spacing: -0.03em; margin-top: 6px; }
 .speedcard__val small { font-size: 12px; font-weight: 500; color: var(--text-secondary); letter-spacing: 0; margin-inline-start: 4px; }
 .speedcard .spark { margin: 6px 0 8px; }
-.speedcard__row { display: flex; align-items: center; justify-content: space-between; font-size: var(--text-xs); color: var(--text-tertiary); }
+.speedcard__row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 8px; white-space: nowrap; font-size: var(--text-xs); color: var(--text-tertiary); }
 .speedcard__row b { color: var(--text-secondary); font-weight: 500; }
 .side-foot { display: flex; align-items: center; gap: 2px; padding: 0 8px 8px; flex: none; }
 .side-foot .tb-btn { width: 30px; height: 30px; }
@@ -70,6 +73,30 @@
 }
 /* Compact view: no sidebar, the list takes the whole window. */
 .win--compact .sheet { inset-inline-start: 8px; }
+
+/* The sidebar collapsing or expanding (PR #379, `toggleSidebar`): snapshots move, so the glass
+   and the virtualized list resize once. Text and icons keep their size as the two edges move
+   together. The names are set only while it runs. */
+.sidebar-moving .win > .sidebar { view-transition-name: sidebar; }
+.sidebar-moving .win > .sheet { view-transition-name: downloads; }
+::view-transition-group(sidebar),
+::view-transition-group(downloads) {
+  animation-duration: var(--dur-slow);
+  animation-timing-function: var(--ease-standard);
+}
+::view-transition-old(sidebar),
+::view-transition-new(sidebar),
+::view-transition-old(downloads),
+::view-transition-new(downloads) {
+  height: 100%;
+  overflow: clip;
+  object-fit: none;
+  object-position: left top;
+}
+[dir="rtl"]::view-transition-old(sidebar),
+[dir="rtl"]::view-transition-new(sidebar),
+[dir="rtl"]::view-transition-old(downloads),
+[dir="rtl"]::view-transition-new(downloads) { object-position: right top; }
 
 /* Icon rail (#239): the sidebar narrowed to its icons; the sheet moves in with it. */
 .win--rail .sheet { inset-inline-start: calc(var(--sidebar-w-collapsed) + 16px); }
@@ -136,7 +163,7 @@
 
 .titlerow { display: flex; align-items: center; gap: 12px; padding: 0 16px 0 20px; min-width: 0; }
 .titlerow h1 { font-size: 19px; font-weight: 650; letter-spacing: -0.022em; white-space: nowrap; }
-.titlerow .sub { color: var(--text-tertiary); font-size: var(--text-sm); margin-top: 2px; white-space: nowrap; }
+.titlerow .sub { color: var(--text-tertiary); font-size: var(--text-sm); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .titlerow__text { min-width: 0; }
 .titlerow__actions { display: flex; gap: 6px; }
 
@@ -199,6 +226,12 @@
 .row[aria-rowindex="1"]::before, .row:hover::before, .row.is-selected::before { display: none; }
 .row--new { animation: row-in var(--dur-slow) var(--ease-out) both; }
 .row--new::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--accent-soft); animation: row-flash 1.6s var(--ease-out) both; pointer-events: none; }
+.row--dragging { opacity: 0.45; }
+.row--drop-before { box-shadow: inset 0 2px 0 var(--accent); }
+.row--drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
+.row__dh { flex: none; display: inline-grid; place-items: center; color: var(--text-disabled); cursor: grab; opacity: 0.45; margin-inline-start: -4px; margin-inline-end: -4px; transition: opacity var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard); }
+.row:hover .row__dh, .row.is-selected .row__dh { opacity: 1; color: var(--text-tertiary); }
+.row__dh:active { cursor: grabbing; }
 @keyframes row-in { from { opacity: 0; translate: 0 -6px; } to { opacity: 1; translate: 0 0; } }
 @keyframes row-flash { from { opacity: 1; } to { opacity: 0; } }
 
@@ -217,12 +250,14 @@
 /* A finished download whose file is gone (#225): a quiet word before the meta line, or a dot on
    the file's icon in compact rows. */
 .name__missing { color: rgb(var(--warning-rgb) / 0.8); }
+.name__archive--needsPassword, .name__archive--waiting { color: rgb(var(--warning-rgb) / 0.8); }
+.name__archive--failed { color: rgb(var(--danger-rgb) / 0.85); }
 .row-lead.is-draggable { cursor: grab; }
 .row-lead.is-draggable:active { cursor: grabbing; }
 .row-lead--missing { position: relative; }
 .row-lead--missing::after { content: ""; position: absolute; inset-inline-end: 1px; bottom: -1px; width: 7px; height: 7px; border-radius: 50%; background: rgb(var(--warning-rgb) / 0.85); box-shadow: 0 0 0 2px var(--surface-base); }
 .num { text-align: end; font-variant-numeric: tabular-nums; color: var(--text-secondary); white-space: nowrap; }
-.cell-date { font-size: 12px; }
+.cell-date { font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .path { font-size: 11px; }
 .prog { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .prog__top { display: flex; justify-content: space-between; gap: 10px; font-size: 11.5px; font-variant-numeric: tabular-nums; color: var(--text-tertiary); white-space: nowrap; }
@@ -327,11 +362,16 @@
 /* In a narrow window (or with long labels) the queue texts give way, never the buttons on the
    right (#182). */
 .statusbar > .sb:not(.down):not(.sb--btn) { flex: 0 1 auto; min-width: 0; overflow: hidden; }
+@media (max-width: 1100px) { .statusbar > .sb--left { display: none; } }
 .statusbar > .sb--btn, .statusbar > .sb.down { flex: none; }
 .sb b { color: var(--text-secondary); font-weight: 500; font-variant-numeric: tabular-nums; }
 .sb.down b { color: var(--accent); }
 .sb--btn { height: 22px; padding: 0 6px; margin: 0 -6px; border-radius: 6px; color: inherit; font: inherit; }
 .sb--btn:hover { background: var(--state-hover); color: var(--text-secondary); }
+/* Something that changes how downloads go is on: a speed limit (#478), a shutdown at the end. */
+.sb--btn.is-on, .sb--btn.is-on:hover { background: var(--accent-soft); color: var(--accent); }
+.sb--btn.is-on { margin: 0; }
+.sb--btn.is-on b { color: inherit; }
 .sb.ok { color: var(--success); }
 .sb.warn { color: var(--warning); }
 
