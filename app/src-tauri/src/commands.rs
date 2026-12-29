@@ -9,7 +9,7 @@ use prism_core::manager::{
 };
 use prism_core::model::*;
 use prism_core::settings::Settings;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_opener::OpenerExt;
@@ -133,6 +133,16 @@ pub async fn get_batch(core: State<'_, Core>, id: String) -> CmdResult<Option<Ba
     Ok(core.pending_batch(&id))
 }
 
+/// The size of one link in the batch window (`None`: the server doesn't tell).
+#[tauri::command]
+pub async fn batch_link_size(
+    core: State<'_, Core>,
+    id: String,
+    url: String,
+) -> CmdResult<Option<u64>> {
+    Ok(core.batch_link_size(&id, &url).await)
+}
+
 #[tauri::command]
 pub async fn confirm_batch(core: State<'_, Core>, decision: BatchDecision) -> CmdResult<usize> {
     core.confirm_batch(decision).map(|v| v.len()).map_err(err)
@@ -166,6 +176,38 @@ pub async fn probe_video(core: State<'_, Core>, url: String) -> CmdResult<serde_
 #[tauri::command]
 pub async fn confirm_video(core: State<'_, Core>, decision: VideoDecision) -> CmdResult<usize> {
     core.confirm_video(decision).map(|v| v.len()).map_err(err)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubtitleArgs {
+    pub url: String,
+    pub file_name: String,
+    pub referer: Option<String>,
+    pub save_dir: Option<String>,
+}
+
+/// A video's subtitles on their own (#435): a small download into the folder for videos.
+#[tauri::command]
+pub async fn add_subtitles(core: State<'_, Core>, args: SubtitleArgs) -> CmdResult<usize> {
+    if !(args.url.starts_with("https://") || args.url.starts_with("http://")) {
+        return Err("The address must start with http://, https://, ftp:// or magnet:".into());
+    }
+    let n = NewItem {
+        url: args.url,
+        kind: Some(ItemKind::Http),
+        file_name: Some(args.file_name),
+        save_dir: args
+            .save_dir
+            .filter(|d| !d.trim().is_empty())
+            .map(PathBuf::from),
+        category: Some("video".into()),
+        referer: args.referer,
+        ..Default::default()
+    };
+    core.add_items(vec![n], StartMode::Now)
+        .map(|v| v.len())
+        .map_err(err)
 }
 
 /// Finished downloads whose file is gone from its folder (#225).
@@ -230,6 +272,33 @@ pub async fn inspect_torrent(
     source: prism_torrent::TorrentSource,
 ) -> CmdResult<prism_torrent::TorrentMeta> {
     core.inspect_torrent(source)
+        .await
+        .map_err(|e| format!("{e:#}"))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TorrentFiles {
+    meta: prism_torrent::TorrentMeta,
+    selected: Vec<usize>,
+}
+
+#[tauri::command]
+pub async fn torrent_files(core: State<'_, Core>, id: String) -> CmdResult<TorrentFiles> {
+    let (meta, selected) = core
+        .torrent_files(&id)
+        .await
+        .map_err(|e| format!("{e:#}"))?;
+    Ok(TorrentFiles { meta, selected })
+}
+
+#[tauri::command]
+pub async fn set_torrent_files(
+    core: State<'_, Core>,
+    id: String,
+    files: Vec<usize>,
+) -> CmdResult<()> {
+    core.set_torrent_files(&id, files)
         .await
         .map_err(|e| format!("{e:#}"))
 }
@@ -508,31 +577,42 @@ pub async fn item_details(core: State<'_, Core>, id: String) -> CmdResult<Option
 #[tauri::command]
 pub async fn open_item(core: State<'_, Core>, app: AppHandle, id: String) -> CmdResult<()> {
     let item = core.item(&id).ok_or("unknown item")?;
+    let mut path = item.path();
+    // A torrent whose files went straight into the save folder (#487).
+    if item.kind == prism_core::model::ItemKind::Torrent && !path.exists() {
+        path = item.save_dir;
+    }
     app.opener()
-        .open_path(item.path().to_string_lossy(), None::<&str>)
+        .open_path(path.to_string_lossy(), None::<&str>)
         .map_err(err)
 }
 
-/// "Extract" in the Download complete window (#56): a finished ZIP goes into a new folder beside
-/// it, which then opens.
+/// "Extract" (the Download complete window, the list's "Extract here", "Enter password", #56,
+/// #339): a finished archive goes into a new folder beside it, which opens when `open` says so.
+/// `password` is tried instead of the saved ones and kept when `remember` is set and it fits.
+/// What went wrong comes back as `reason` ("needsPassword", "missingParts", …), not an error.
 #[tauri::command]
-pub async fn extract_item(core: State<'_, Core>, app: AppHandle, id: String) -> CmdResult<()> {
-    let item = core.item(&id).ok_or("unknown item")?;
-    let path = item.path();
-    if item.status != prism_core::model::Status::Completed
-        || !path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
-    {
-        return Err("not a finished ZIP".into());
-    }
-    let dir = tokio::task::spawn_blocking(move || prism_core::unzip::extract_zip(&path))
+pub async fn extract_item(
+    core: State<'_, Core>,
+    app: AppHandle,
+    id: String,
+    password: Option<String>,
+    remember: Option<bool>,
+    open: Option<bool>,
+) -> CmdResult<prism_core::manager::ExtractOutcome> {
+    let core = core.inner().clone();
+    let out = core
+        .extract_item(&id, password, remember.unwrap_or(false))
         .await
-        .map_err(err)?
         .map_err(|e| format!("{e:#}"))?;
-    app.opener()
-        .open_path(dir.to_string_lossy(), None::<&str>)
-        .map_err(err)
+    if open.unwrap_or(true)
+        && let Some(dir) = &out.folder
+    {
+        app.opener()
+            .open_path(dir.to_string_lossy(), None::<&str>)
+            .map_err(err)?;
+    }
+    Ok(out)
 }
 
 #[tauri::command]
@@ -563,7 +643,7 @@ pub async fn start_file_drag(
     if !path.exists() {
         return Err("file not found".into());
     }
-    start_native_drag(window, vec![path]).await
+    start_native_drag(window, core.inner().clone(), vec![(id, path)]).await
 }
 
 /// Drags finished downloads out of the main list (#245): the files of `ids` that are finished and
@@ -574,25 +654,53 @@ pub async fn start_files_drag(
     window: tauri::WebviewWindow,
     ids: Vec<String>,
 ) -> CmdResult<()> {
-    let paths: Vec<PathBuf> = ids
+    let files: Vec<(String, PathBuf)> = ids
         .iter()
         .filter_map(|id| core.item(id))
         .filter(|item| item.status == prism_core::model::Status::Completed)
-        .map(|item| item.path())
-        .filter(|path| path.exists())
+        .map(|item| (item.id.clone(), item.path()))
+        .filter(|(_, path)| path.exists())
         .collect();
-    if paths.is_empty() {
+    if files.is_empty() {
         return Err("file not found".into());
     }
-    start_native_drag(window, paths).await
+    start_native_drag(window, core.inner().clone(), files).await
 }
 
 /// Ends when the drag has started (macOS) or the file was dropped (Windows), with the reason
 /// when it couldn't start: it used to fail without a word (#245).
+///
+/// Windows (#355): the files can be moved as well as copied, as Explorer decides (it moves
+/// within a drive, copies to another; Shift and Ctrl choose). A download whose file was moved
+/// follows it to its new folder (see `dragged`). macOS copies.
 #[cfg(any(windows, target_os = "macos"))]
-async fn start_native_drag(window: tauri::WebviewWindow, paths: Vec<PathBuf>) -> CmdResult<()> {
+async fn start_native_drag(
+    window: tauri::WebviewWindow,
+    core: Core,
+    files: Vec<(String, PathBuf)>,
+) -> CmdResult<()> {
     const DRAG_ICON: &[u8] = include_bytes!("../icons/64x64.png");
     let target = window.clone();
+    let paths: Vec<PathBuf> = files.iter().map(|(_, path)| path.clone()).collect();
+    #[cfg(windows)]
+    let (mode, on_drop) = {
+        let app = window.app_handle().clone();
+        let dragged = crate::dragged::dragged(files);
+        let on_drop = move |result: drag::DragResult, _cursor: drag::CursorPosition| {
+            if matches!(result, drag::DragResult::Moved) {
+                crate::dragged::follow(app.clone(), core.clone(), dragged.clone());
+            }
+        };
+        (drag::DragMode::CopyOrMove, on_drop)
+    };
+    #[cfg(not(windows))]
+    let (mode, on_drop) = {
+        let _ = (core, files);
+        (
+            drag::DragMode::Copy,
+            |_result: drag::DragResult, _cursor: drag::CursorPosition| {},
+        )
+    };
     let (done, outcome) = tokio::sync::oneshot::channel::<CmdResult<()>>();
     // OLE DoDragDrop (Windows) and NSDraggingSession (macOS) both have to run on the UI thread.
     window
@@ -613,8 +721,11 @@ async fn start_native_drag(window: tauri::WebviewWindow, paths: Vec<PathBuf>) ->
                     &target,
                     drag::DragItem::Files(paths),
                     drag::Image::Raw(DRAG_ICON.to_vec()),
-                    |_result, _cursor| {},
-                    drag::Options::default(),
+                    on_drop,
+                    drag::Options {
+                        mode,
+                        ..Default::default()
+                    },
                 )
             }));
             let result = match started {
@@ -647,7 +758,11 @@ fn mouse_button_down() -> bool {
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-async fn start_native_drag(_window: tauri::WebviewWindow, _paths: Vec<PathBuf>) -> CmdResult<()> {
+async fn start_native_drag(
+    _window: tauri::WebviewWindow,
+    _core: Core,
+    _files: Vec<(String, PathBuf)>,
+) -> CmdResult<()> {
     Err("dragging files out is not supported on this platform yet".into())
 }
 
@@ -724,6 +839,21 @@ pub async fn stop_queue(core: State<'_, Core>, id: String) -> CmdResult<()> {
 #[tauri::command]
 pub async fn next_schedule_runs(core: State<'_, Core>) -> CmdResult<Vec<(String, Option<String>)>> {
     Ok(core.next_schedule_runs())
+}
+
+/// "When everything is done" (#467), for this run of Prism only.
+#[tauri::command]
+pub async fn when_done(core: State<'_, Core>) -> CmdResult<prism_core::model::PostAction> {
+    Ok(core.when_done())
+}
+
+#[tauri::command]
+pub async fn set_when_done(
+    core: State<'_, Core>,
+    action: prism_core::model::PostAction,
+) -> CmdResult<()> {
+    core.set_when_done(action);
+    Ok(())
 }
 
 #[tauri::command]
@@ -987,7 +1117,7 @@ pub async fn main_window_starts_visible(core: State<'_, Core>) -> CmdResult<bool
     use std::sync::atomic::Ordering;
     let background = crate::STARTED_IN_BACKGROUND.load(Ordering::Relaxed);
     Ok(crate::windows::MAIN_WANTED.load(Ordering::SeqCst)
-        || (!background && !core.settings().general.start_minimized))
+        || core.settings().general.starts_with_main_window(background))
 }
 
 /// Identifies this run of Prism, so a main window created again after a while in the tray can
@@ -1074,5 +1204,7 @@ pub async fn clipboard_write(text: String) -> CmdResult<()> {
 
 #[tauri::command]
 pub async fn data_dir(app: AppHandle) -> CmdResult<PathBuf> {
-    Ok(app.state::<Core>().data_dir().to_path_buf())
+    Ok(crate::packaged::shown_data_dir(
+        app.state::<Core>().data_dir(),
+    ))
 }

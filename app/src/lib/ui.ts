@@ -10,7 +10,9 @@ export type Sheet =
   | { kind: "settings"; section?: string }
   | { kind: "scheduler"; queueId?: string }
   | { kind: "grabber"; projectId?: string | null }
-  | { kind: "whatsnew" };
+  | { kind: "whatsnew" }
+  | { kind: "guide" }
+  | { kind: "announcement"; announcement: import("./announcements").Announcement };
 
 export type Dialog =
   | { kind: "category"; category?: Category }
@@ -19,7 +21,9 @@ export type Dialog =
   | { kind: "batch" }
   | { kind: "speedLimit"; ids: string[] }
   | { kind: "refreshUrl"; id: string }
-  | { kind: "redownload"; ids: string[] };
+  | { kind: "redownload"; ids: string[] }
+  | { kind: "archivePassword"; id: string }
+  | { kind: "newQueue"; ids: string[] };
 
 export type MenuEntry =
   | {
@@ -40,6 +44,8 @@ export interface MenuState {
   x: number;
   y: number;
   /** Anchor rect height so menus opened from buttons drop below them. */
+  /** Where it ends when it opens upwards: just above its button. */
+  above?: number;
   minWidth?: number;
 }
 
@@ -88,7 +94,7 @@ interface UiState extends Persisted {
   setFilter: (f: StatusFilter) => void;
   sheet: Sheet | null;
   dialog: Dialog | null;
-  menu: MenuState | null;
+  menu: (MenuState & { id: number }) | null;
   toasts: Toast[];
   searchFocus: number;
   dragOver: boolean;
@@ -102,12 +108,13 @@ interface UiState extends Persisted {
   focusSearch: () => void;
   setBottom: (p: Partial<Pick<Persisted, "bottomOpen" | "bottomTab" | "bottomHeight">>) => void;
   setSidebarCollapsed: (v: boolean) => void;
-  setWidth: (key: ColumnKey, w: number) => void;
+  setWidths: (widths: Partial<Record<ColumnKey, number>>) => void;
   setDragOver: (v: boolean) => void;
   dismissToast: (id: number) => void;
 }
 
 const persisted = (s: UiState): Persisted => ({ bottomOpen: s.bottomOpen, bottomTab: s.bottomTab, bottomHeight: s.bottomHeight, sidebarCollapsed: s.sidebarCollapsed, widths: s.widths });
+let nextMenuId = 0;
 
 export const useUi = create<UiState>((set, get) => ({
   ...load(),
@@ -124,7 +131,7 @@ export const useUi = create<UiState>((set, get) => ({
   closeSheet: () => set({ sheet: null, menu: null }),
   openDialog: (dialog) => set({ dialog, menu: null }),
   closeDialog: () => set({ dialog: null, menu: null }),
-  openMenu: (menu) => set({ menu }),
+  openMenu: (menu) => set({ menu: { ...menu, id: ++nextMenuId } }),
   closeMenu: () => set({ menu: null }),
   focusSearch: () => set({ searchFocus: get().searchFocus + 1 }),
   setBottom: (p) => {
@@ -135,8 +142,8 @@ export const useUi = create<UiState>((set, get) => ({
     set({ sidebarCollapsed });
     save(persisted(get()));
   },
-  setWidth: (key, w) => {
-    set({ widths: { ...get().widths, [key]: Math.round(w) } });
+  setWidths: (widths) => {
+    set({ widths: { ...get().widths, ...widths } });
     save(persisted(get()));
   },
   setDragOver: (dragOver) => set({ dragOver }),

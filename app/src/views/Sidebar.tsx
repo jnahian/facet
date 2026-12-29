@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { BrandTile } from "../components/LogoMark";
 import { openMenuAt } from "../components/MenuHost";
 import { Sparkline } from "../components/Visuals";
@@ -10,7 +11,7 @@ import { t, tr } from "../lib/i18n";
 import { categoryIcon, displayName } from "../lib/present";
 import { Ring } from "../lib/ring";
 import { type AppState, counts, useApp, type View } from "../lib/store";
-import { openTools, selectedMediaPaths } from "../lib/tools";
+import { openSend, openTools, selectedFilePaths, selectedMediaPaths } from "../lib/tools";
 import { attempt, useUi } from "../lib/ui";
 import { openFolderLabel } from "../lib/platform";
 
@@ -55,6 +56,43 @@ function ToolItem({ icon, label, tab }: { icon: IconName; label: string; tab: "c
   );
 }
 
+/** The sidebar sections that can be hidden in Settings › Appearance (#224), with their icons.
+ *  Categories have their own setting; queues and the grabber stay in the toolbar. */
+export const SIDEBAR_SECTIONS = [
+  ["queues", "Queues", "queue"],
+  ["tools", "Tools", "convert"],
+  ["grabber", "Grabber", "grabber"],
+] as const;
+
+/** WebView2 (Windows) and the browser preview: Chromium. WebKit (macOS, Linux) is left out: its
+ *  View Transitions are new, and the toggle there stays instant. */
+const CHROMIUM = typeof navigator !== "undefined" && /Chrome\//.test(navigator.userAgent);
+
+/**
+ * Collapses or expands the sidebar, with the downloads pane following its edge over a moment
+ * (PR #379). The View Transitions API animates snapshots, so the glass and the long list change
+ * their layout once, not every frame. Instant with reduced motion (Prism's setting, the system's
+ * or lightweight mode: the root's `reduce-motion` class has them all), on WebKit, and where the
+ * API is missing. The panels get their transition names only for the moment it runs.
+ */
+function toggleSidebar() {
+  const toggle = () => {
+    const ui = useUi.getState();
+    ui.setSidebarCollapsed(!ui.sidebarCollapsed);
+  };
+  const root = document.documentElement;
+  if (!CHROMIUM || !document.startViewTransition || root.classList.contains("reduce-motion")) {
+    toggle();
+    return;
+  }
+  root.classList.add("sidebar-moving");
+  // Commit both panels before the webview captures the new layout.
+  const transition = document.startViewTransition(() => flushSync(toggle));
+  // A transition skipped (a quick second click) rejects these; the toggle happened all the same.
+  transition.ready.catch(() => {});
+  transition.finished.catch(() => {}).finally(() => root.classList.remove("sidebar-moving"));
+}
+
 export function Sidebar() {
   const items = useApp((s) => s.items);
   const c = useMemo(() => counts({ items } as AppState), [items]);
@@ -64,6 +102,15 @@ export function Sidebar() {
   useEffect(() => {
     if (!showCategories && useApp.getState().view.kind === "category") useApp.getState().setView({ kind: "all" });
   }, [showCategories]);
+  const hiddenSidebar = useApp((s) => s.settings?.appearance.hiddenSidebar);
+  const hidden = new Set(hiddenSidebar ?? []);
+  const showQueues = !hidden.has("queues");
+  const showGrabber = !hidden.has("grabber");
+  // Likewise for a queue or grabber project whose section was just hidden.
+  useEffect(() => {
+    const kind = useApp.getState().view.kind;
+    if ((!showQueues && kind === "queue") || (!showGrabber && kind === "grabber")) useApp.getState().setView({ kind: "all" });
+  }, [showQueues, showGrabber]);
   const queues = useApp((s) => s.queues);
   const projects = useApp((s) => s.grabberProjects);
   const ui = useUi.getState;
@@ -128,7 +175,7 @@ export function Sidebar() {
           aria-label={rail ? t("Expand sidebar") : t("Collapse sidebar")}
           aria-expanded={!rail}
           data-tip={rail ? t("Expand sidebar") : t("Collapse sidebar")}
-          onClick={() => ui().setSidebarCollapsed(!rail)}
+          onClick={toggleSidebar}
         >
           <Icon name="sidebar" size={16} />
         </button>
@@ -150,8 +197,8 @@ export function Sidebar() {
           />
         ))}
 
-        <Section title={t("Queues")} onAdd={() => ui().openSheet({ kind: "scheduler", queueId: "new" })} addLabel={t("New queue")} />
-        {queues.map((q) => (
+        {showQueues && <Section title={t("Queues")} onAdd={() => ui().openSheet({ kind: "scheduler", queueId: "new" })} addLabel={t("New queue")} />}
+        {showQueues && queues.map((q) => (
           <NavItem
             key={q.id}
             view={{ kind: "queue", id: q.id }}
@@ -175,16 +222,25 @@ export function Sidebar() {
           />
         ))}
 
-        <Section title={t("Tools")} />
-        <ToolItem icon="convert" label={t("Convert")} tab="convert" />
-        <ToolItem icon="shrink" label={t("Make smaller")} tab="shrink" />
-        <button type="button" className="side-item" title={t("Download a model from Hugging Face")} aria-label={rail ? t("AI models") : undefined} data-tip={rail ? t("AI models") : undefined} onClick={() => void attempt(api.openWindow("model"))}>
-          <Icon name="model" size={16} />
-          <span className="side-item__label">{t("AI models")}</span>
-        </button>
+        {!hidden.has("tools") && (
+          <>
+            <Section title={t("Tools")} />
+            <button type="button" className="side-item" title={t("Send files and text to devices nearby")} aria-label={rail ? t("Prism Send") : undefined} data-tip={rail ? t("Prism Send") : undefined} onClick={() => openSend(selectedFilePaths())}>
+              <Icon name="send" size={16} />
+              <span className="side-item__label">{t("Prism Send")}</span>
+              <span className="badge badge--accent side-beta">{t("Beta")}</span>
+            </button>
+            <ToolItem icon="convert" label={t("Convert")} tab="convert" />
+            <ToolItem icon="shrink" label={t("Make smaller")} tab="shrink" />
+            <button type="button" className="side-item" title={t("Download a model from Hugging Face")} aria-label={rail ? t("AI models") : undefined} data-tip={rail ? t("AI models") : undefined} onClick={() => void attempt(api.openWindow("model"))}>
+              <Icon name="model" size={16} />
+              <span className="side-item__label">{t("AI models")}</span>
+            </button>
+          </>
+        )}
 
-        <Section title={t("Grabber")} onAdd={() => ui().openSheet({ kind: "grabber", projectId: null })} addLabel={t("New grabber project")} />
-        {projects.map((p) => (
+        {showGrabber && <Section title={t("Grabber")} onAdd={() => ui().openSheet({ kind: "grabber", projectId: null })} addLabel={t("New grabber project")} />}
+        {showGrabber && projects.map((p) => (
           <NavItem
             key={p.id}
             view={{ kind: "grabber", id: p.id }}
@@ -200,6 +256,8 @@ export function Sidebar() {
             }
           />
         ))}
+        {/* Trash sits under the Grabber heading; without it, a line keeps it out of the section above. */}
+        {!showGrabber && <div className="side-divider" role="separator" />}
         <NavItem
           view={{ kind: "trash" }}
           icon="trash"

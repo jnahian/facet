@@ -25,6 +25,15 @@ pub(crate) fn command(program: &Path) -> Command {
         .kill_on_drop(true)
         .env("PYTHONUTF8", "1")
         .env("PYTHONIOENCODING", "utf-8");
+    // Started from the AppImage: the system's ffmpeg, yt-dlp and deno with the system's
+    // libraries, not the AppImage's (#343).
+    prism_engine::util::use_system_env_async(&mut cmd);
+    // The static macOS ffmpeg doesn't know where the system's certificates are (#483).
+    // yt-dlp hands its environment on to the ffmpeg it starts.
+    #[cfg(target_os = "macos")]
+    if std::env::var_os("SSL_CERT_FILE").is_none() && std::env::var_os("SSL_CERT_DIR").is_none() {
+        cmd.env("SSL_CERT_FILE", "/etc/ssl/cert.pem");
+    }
     #[cfg(windows)]
     {
         cmd.creation_flags(CREATE_NO_WINDOW);

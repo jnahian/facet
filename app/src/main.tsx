@@ -7,7 +7,12 @@ import "./styles/shell.css";
 import "./styles/main.css";
 import "./styles/windows.css";
 import "./styles/sheets.css";
+import "./styles/guide.css";
 import { App } from "./App";
+import { IS_MAC, IS_WINDOWS } from "./lib/platform";
+
+// Which corners windows have (see shell.css).
+document.documentElement.dataset.os = IS_MAC ? "mac" : IS_WINDOWS ? "windows" : "linux";
 
 const NOT_TEXT = new Set(["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"]);
 

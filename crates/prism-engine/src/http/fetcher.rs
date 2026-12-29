@@ -2,6 +2,7 @@
 //! requests, response validation, auth handshakes, mirror/redirect fallback.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use bytes::Bytes;
 use reqwest::StatusCode;
@@ -105,6 +106,9 @@ pub(crate) fn error_chain(e: &dyn std::error::Error) -> String {
     s
 }
 
+/// Prism's own name, for servers that refuse a browser's.
+const OWN_NAME: &str = concat!("Prism/", env!("CARGO_PKG_VERSION"));
+
 fn map_send_error(e: reqwest::Error) -> FetchError {
     if e.is_timeout() {
         FetchError::transient(EngineError::Timeout)
@@ -161,6 +165,9 @@ impl HttpFetcher {
             // credentials, the same as the redirect itself (reqwest drops them across sites).
             headers.remove(header::AUTHORIZATION);
             headers.remove(header::COOKIE);
+        }
+        if self.ctx.own_name.load(Ordering::Relaxed) {
+            headers.insert(header::USER_AGENT, HeaderValue::from_static(OWN_NAME));
         }
         let mut rb = client.request(method, url.clone()).headers(headers);
         if let Some((from, to)) = range {
@@ -259,10 +266,24 @@ impl HttpFetcher {
                 } else {
                     None
                 };
-                self.request(&client, url, range, if_range, auth)
+                match self
+                    .request(&client, url, range, if_range, auth)
                     .send()
                     .await
-                    .map_err(map_send_error)?
+                {
+                    Ok(resp) => resp,
+                    // Some servers hang up on a client that says it is Chrome but doesn't
+                    // connect like one, and serve anything that gives another name (#402).
+                    Err(e) if self.hung_up_on_a_browser(&e) => {
+                        tracing::info!(
+                            host = url.host_str().unwrap_or_default(),
+                            "the server closed the connection without an answer; asking again as {OWN_NAME}"
+                        );
+                        self.ctx.own_name.store(true, Ordering::Relaxed);
+                        continue;
+                    }
+                    Err(e) => return Err(map_send_error(e)),
+                }
             };
             if own_site
                 && resp.status() == StatusCode::UNAUTHORIZED
@@ -289,6 +310,18 @@ impl HttpFetcher {
             }
             return Ok(resp);
         }
+    }
+
+    /// Whether a request under a browser's name got no answer at all: the connection was made and
+    /// closed again, and this server hasn't answered anything yet. Asked once per download.
+    fn hung_up_on_a_browser(&self, e: &reqwest::Error) -> bool {
+        self.ctx.method == HttpMethod::Get
+            && e.is_request()
+            && !e.is_connect()
+            && !e.is_timeout()
+            && !self.ctx.was_probed()
+            && !self.ctx.own_name.load(Ordering::Relaxed)
+            && self.ctx.spec.user_agent.contains("Chrome/")
     }
 
     /// NTLM: negotiate → challenge → authenticate, all on this worker's single connection.
@@ -380,8 +413,10 @@ impl HttpFetcher {
                                 }),
                             });
                         }
-                        // Unknown total or odd range: fall back to a plain request.
-                        _ => use_ranges = false,
+                        // Unknown total or odd range: fall back to a plain request, once (a
+                        // server answering that one the same way would be asked forever).
+                        _ if use_ranges => use_ranges = false,
+                        _ => return Err(FetchError::fatal(EngineError::RangeNotSupported)),
                     }
                 }
                 200 => {
@@ -520,6 +555,15 @@ impl HttpFetcher {
                         self.ctx.sources.bench(src);
                         continue;
                     }
+                    // A server that sends only from the start (Bandcamp, #336) answers every
+                    // later range this way: retrying never ends. A new download starts over in
+                    // one piece instead.
+                    let in_a_row = self.ctx.ignored_ranges.fetch_add(1, Ordering::AcqRel) + 1;
+                    if in_a_row >= super::IGNORED_RANGES_LIMIT
+                        && self.ctx.may_restart_in_one_piece.load(Ordering::Acquire)
+                    {
+                        return Err(FetchError::fatal(EngineError::RangeNotSupported));
+                    }
                     return Err(FetchError::transient(EngineError::network(
                         "the server ignored the range request (HTTP 200)",
                     )));
@@ -571,6 +615,22 @@ impl HttpFetcher {
                         retry_after: retry_after(resp.headers()),
                     });
                 }
+                // A made-up code in the middle of a download (HTTP 468, #463): file hosts cut a
+                // connection this way after a while, and asking again goes on. Asked the way
+                // Resume asks: through the original link (the address it redirected to can be the
+                // one that ran out) and over a new connection.
+                452..=499 if self.ctx.was_probed() => {
+                    if via_final {
+                        self.ctx.sources.drop_final(src);
+                    }
+                    self.client = build_client(&self.ctx.spec);
+                    self.ntlm_ready = false;
+                    return Err(FetchError {
+                        kind: FailKind::Transient,
+                        error: EngineError::Http { status },
+                        retry_after: retry_after(resp.headers()),
+                    });
+                }
                 s => return Err(FetchError::fatal(EngineError::Http { status: s })),
             }
         }
@@ -613,6 +673,7 @@ impl HttpFetcher {
             }
         }
         self.ctx.mark_probed();
+        self.ctx.ignored_ranges.store(0, Ordering::Release);
         Ok(HttpStream {
             resp,
             end: Some(b + 1),
