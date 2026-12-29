@@ -239,6 +239,18 @@ fn invoke(app: &App, cmd: &str, a: &Value) -> Result<Value, String> {
                 arg(a, "mode")?,
             )
             .map_err(err)?),
+        // "Choose Files…" for a torrent in the list: its files and the ones it downloads.
+        "torrent_files" => {
+            let (meta, selected) = app
+                .rt
+                .block_on(core.torrent_files(&arg::<String>(a, "id")?))
+                .map_err(err)?;
+            ok(json!({ "meta": meta, "selected": selected }))
+        }
+        "set_torrent_files" => ok(app
+            .rt
+            .block_on(core.set_torrent_files(&arg::<String>(a, "id")?, arg(a, "files")?))
+            .map_err(err)?),
         // Hugging Face models: the errors are codes the sheet explains (`hf:needsToken`, ...).
         "hf_context" => ok(core.hf_context()),
         "hf_repo" => ok(app
@@ -261,19 +273,17 @@ fn invoke(app: &App, cmd: &str, a: &Value) -> Result<Value, String> {
         }
         "hf_add" => ok(core.hf_add(arg(a, "args")?).map_err(err)?),
         "item_details" => ok(core.item_details(&arg::<String>(a, "id")?)),
-        // "Extract" in the Download Complete window: a finished archive goes into a new folder
-        // beside it; the answer is that folder, for the app to open. The app has no password
-        // field yet, so an archive that needs one fails with the core's reason.
-        "extract_item" => {
-            let out = app
-                .rt
-                .block_on(core.extract_item(&arg::<String>(a, "id")?, None, false))
-                .map_err(err)?;
-            match out.folder {
-                Some(folder) => ok(folder),
-                None => Err(out.detail.or(out.reason).unwrap_or_default()),
-            }
-        }
+        // "Extract" in the Download Complete window and the list's menu: a finished archive goes
+        // into a new folder beside it. The answer has that folder, or the reason there is none
+        // ("needsPassword", "missingParts", ...), for the app to ask or explain.
+        "extract_item" => ok(app
+            .rt
+            .block_on(core.extract_item(
+                &arg::<String>(a, "id")?,
+                arg(a, "password")?,
+                arg::<Option<bool>>(a, "remember")?.unwrap_or(false),
+            ))
+            .map_err(err)?),
         "update_item" => ok(core
             .update_item(&arg::<String>(a, "id")?, arg(a, "patch")?)
             .map_err(err)?),
@@ -290,6 +300,14 @@ fn invoke(app: &App, cmd: &str, a: &Value) -> Result<Value, String> {
             ))
             .map_err(err)?),
         "restore_items" => ok(core.restore_items(&arg::<Vec<String>>(a, "ids")?)),
+        // "Remove finished downloads as soon as they finish": the app asks every few seconds,
+        // and names the downloads its windows still show.
+        "remove_just_finished" => {
+            let shown: Vec<String> = arg(a, "shown")?;
+            ok(app
+                .rt
+                .block_on(core.remove_just_finished(|id| shown.iter().any(|s| s == id))))
+        }
         "empty_trash" => ok(app.rt.block_on(core.empty_trash()).map_err(err)?),
         "update_settings" => ok(core.update_settings(&a["patch"]).map_err(err)?),
         // yt-dlp's version and where it comes from, and the check for a newer one.
@@ -308,6 +326,9 @@ fn invoke(app: &App, cmd: &str, a: &Value) -> Result<Value, String> {
         }
         "move_in_queue" => ok(core.move_in_queue(&arg::<Vec<String>>(a, "ids")?, arg(a, "delta")?)),
         "cancel_post_action" => ok(core.cancel_post_action()),
+        // "When Downloads Finish": sleep, shut down or quit once, after what runs and waits now.
+        "when_done" => ok(core.when_done()),
+        "set_when_done" => ok(core.set_when_done(arg(a, "action")?)),
         // Points the browsers' native messaging at the host shipped next to the app binary.
         "register_integration" => {
             let host = std::env::current_exe()
@@ -413,6 +434,36 @@ mod tests {
             assert_eq!(call(cmd, args.clone()), json!({"ok": null}), "{cmd} {args}");
         }
         assert_eq!(call("add_copied_links", json!({"urls": []})), json!({"ok": []}));
+
+        // "When Downloads Finish": the app sends the action as the core's events name it.
+        assert_eq!(call("when_done", json!({})), json!({"ok": {"type": "none"}}));
+        assert_eq!(call("set_when_done", json!({"action": {"type": "sleep"}})), json!({"ok": null}));
+        assert_eq!(call("when_done", json!({})), json!({"ok": {"type": "sleep"}}));
+        assert_eq!(call("set_when_done", json!({"action": {"type": "none"}})), json!({"ok": null}));
+        assert_eq!(call("remove_just_finished", json!({"shown": ["none"]})), json!({"ok": 0}));
+        // No such download: an error, not a panic, with and without a password.
+        for args in [json!({"id": "none"}), json!({"id": "none", "password": "x", "remember": true})] {
+            assert!(call("extract_item", args.clone())["err"].is_string(), "{args}");
+        }
+        assert!(call("torrent_files", json!({"id": "none"}))["err"].is_string());
+        assert!(call("set_torrent_files", json!({"id": "none", "files": [0]}))["err"].is_string());
+        // The settings the app's new switches write.
+        let patch = json!({
+            "general": {"completionWindowInBackgroundOnly": true, "noCompletionWindowForQueues": true, "removeFinishedAtOnce": true},
+            "downloads": {"limiterOffOnStart": true, "openWhenFinished": true, "openTypes": ["pdf", "epub"]},
+            "archives": {"autoExtract": true, "deleteAfter": true},
+            "proxy": {"onlyListed": true, "onlyFor": ["example.com"], "torrents": true},
+            "connection": {"torrentFolder": "/tmp/t", "torrentNoFolder": true, "torrentWatch": "/tmp/w", "torrentPort": 4240},
+            "capture": {"holdToCapture": true, "browserSession": "sites", "sessionSites": ["example.com"]},
+            "video": {"audioFormat": "flac", "remuxToMp4": true, "removeAfterRemux": true, "playlistFolder": true},
+            "sounds": {"onAdded": true},
+        });
+        let saved = call("update_settings", json!({"patch": patch}));
+        for (section, keys) in patch.as_object().unwrap() {
+            for (key, value) in keys.as_object().unwrap() {
+                assert_eq!(&saved["ok"][section][key], value, "{section}.{key}: {saved}");
+            }
+        }
 
         let settings = call("update_settings", json!({"patch": {"downloads": {"maxSimultaneous": 2}}}));
         assert_eq!(settings["ok"]["downloads"]["maxSimultaneous"], 2);

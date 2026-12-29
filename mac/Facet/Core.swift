@@ -285,6 +285,8 @@ struct TorrentMeta: Decodable, Sendable {
 struct TorrentRequest: Identifiable, Sendable {
     let id = UUID()
     let source: String
+    /// A torrent already in the list, to choose its files again; `source` is empty then.
+    var item: DownloadItem?
 }
 
 struct CaptureInfo: Decodable, Identifiable, Sendable {
@@ -386,6 +388,10 @@ enum CoreEvent: Decodable, Sendable {
     case failed(DownloadItem)
     case notify(title: String, body: String)
     case showMain
+    /// "Open when finished": a finished file, or the folder its archive was extracted into.
+    case openFile(String)
+    /// What happens once every download is done ("none" is nothing).
+    case whenDone(String)
     case other
 
     private enum Keys: CodingKey { case type, payload }
@@ -405,6 +411,9 @@ enum CoreEvent: Decodable, Sendable {
     private struct Grab: Decodable {
         let project_id: String
         let event: GrabberEvent
+    }
+    private struct Opened: Decodable {
+        let path: String
     }
     private struct Pending: Decodable {
         let action: PostAction
@@ -448,6 +457,8 @@ enum CoreEvent: Decodable, Sendable {
             let grab: Grab = try payload()
             self = .grabber(grab.project_id, grab.event)
         case "showMain": self = .showMain
+        case "openFile": self = .openFile((try payload() as Opened).path)
+        case "whenDoneChanged": self = .whenDone((try payload() as PostAction).type)
         default: self = .other
         }
     }

@@ -165,6 +165,29 @@ private func warning(_ text: String) -> some View {
     Text(text).font(.callout).foregroundStyle(.red)
 }
 
+/// A folder that may be left unset.
+private struct FolderRow: View {
+    let title: String
+    let detail: String
+    @Binding var path: String
+    /// What it says with no folder chosen.
+    let unset: String
+
+    var body: some View {
+        LabeledContent {
+            Text(path.isEmpty ? unset : (path as NSString).abbreviatingWithTildeInPath)
+                .lineLimit(1).truncationMode(.head).foregroundStyle(path.isEmpty ? .secondary : .primary)
+            Button("Choose…") { if let chosen = chooseFolder(from: path) { path = chosen } }
+            if !path.isEmpty {
+                Button("Clear", systemImage: "xmark.circle.fill") { path = "" }.labelStyle(.iconOnly).buttonStyle(.plain)
+            }
+        } label: {
+            Text(title)
+            Text(detail)
+        }
+    }
+}
+
 /// A whole number in a text field.
 private struct NumberField: View {
     let title: String
@@ -203,6 +226,10 @@ private struct GeneralSettings: View {
                     Toggle("Only when the main window is closed or minimized", isOn: store.bool("general", "progressWindowInBackgroundOnly"))
                 }
                 Toggle("Show a window when a download finishes", isOn: store.bool("general", "showCompletionDialog"))
+                if store.settings["general"]["showCompletionDialog"].bool ?? true {
+                    Toggle("Only when the main window is closed or minimized", isOn: store.bool("general", "completionWindowInBackgroundOnly"))
+                    Toggle("Not for downloads in a queue", isOn: store.bool("general", "noCompletionWindowForQueues"))
+                }
             }
             SystemSettings()
             Section("List") {
@@ -213,6 +240,10 @@ private struct GeneralSettings: View {
                 }
                 Toggle("Remove finished downloads whose file was deleted", isOn: store.bool("general", "removeDeletedFiles"))
                 NumberField(title: "Remove finished downloads after days (0 is never)", value: store.int("general", "removeFinishedAfterDays"))
+                Toggle(isOn: store.bool("general", "removeFinishedAtOnce")) {
+                    Text("Remove finished downloads as soon as they finish")
+                    Text("Their files stay where they are")
+                }
             }
         }
     }
@@ -244,6 +275,23 @@ private struct DownloadSettings: View {
             Section {
                 Toggle("Limit speed", isOn: store.bool("downloads", "speedLimiterEnabled"))
                 NumberField(title: "Limit (KB/s)", value: store.int("downloads", "speedLimit", unit: 1024))
+                Toggle("Start Facet with the limit off", isOn: store.bool("downloads", "limiterOffOnStart"))
+            }
+            Section("When a download finishes") {
+                Toggle(isOn: store.bool("downloads", "openWhenFinished")) {
+                    Text("Open it")
+                    Text("Files of the types below. Programs, installers and scripts are never opened")
+                }
+                if store.settings["downloads"]["openWhenFinished"].bool == true {
+                    Field(title: "File types", value: store.list("downloads", "openTypes"), prompt: "pdf")
+                }
+                Toggle(isOn: store.bool("archives", "autoExtract")) {
+                    Text("Extract archives")
+                    Text("ZIP, 7z, RAR and tar, into a folder beside the archive")
+                }
+                if store.settings["archives"]["autoExtract"].bool == true {
+                    Toggle("Delete the archive once it is extracted", isOn: store.bool("archives", "deleteAfter"))
+                }
             }
         }
     }
@@ -278,6 +326,16 @@ private struct NetworkSettings: View {
                     Field(title: "User name", value: store.string("proxy", "username"))
                     SecureField("Password", text: store.string("proxy", "password"))
                     Field(title: "Not for these hosts", value: store.list("proxy", "bypass"))
+                    Toggle("Only for the hosts below", isOn: store.bool("proxy", "onlyListed"))
+                    if store.settings["proxy"]["onlyListed"].bool == true {
+                        Field(title: "Hosts", value: store.list("proxy", "onlyFor"), prompt: "example.com")
+                    }
+                }
+                if mode.wrappedValue == "socks5" {
+                    Toggle(isOn: store.bool("proxy", "torrents")) {
+                        Text("For torrents too")
+                        Text("From the next time Facet starts")
+                    }
                 }
             }
             Section("Torrents") {
@@ -287,6 +345,24 @@ private struct NetworkSettings: View {
                     .filter { !isAddress($0, schemes: ["udp", "http", "https", "ws", "wss"]) }
                 if !unused.isEmpty {
                     warning("Not used: \(unused.joined(separator: ", ")). A tracker starts with udp://, http://, https://, ws:// or wss://")
+                }
+                FolderRow(
+                    title: "Save torrents to", detail: "Instead of their category's folder",
+                    path: store.string("connection", "torrentFolder"), unset: "By category")
+                Toggle(isOn: Binding { !(store.settings["connection"]["torrentNoFolder"].bool ?? false) } set: {
+                    store.set("connection", "torrentNoFolder", !$0)
+                }) {
+                    Text("A folder for each torrent")
+                    Text("Off: a torrent's files go straight into the folder it is saved to")
+                }
+                FolderRow(
+                    title: "Watch a folder", detail: "Torrent files put there are added by themselves",
+                    path: store.string("connection", "torrentWatch"), unset: "Off")
+                LabeledContent {
+                    NumberField(title: "Port", value: store.int("connection", "torrentPort")).labelsHidden().frame(width: 80)
+                } label: {
+                    Text("Port for peers")
+                    Text("0 is Facet's own choice. From the next time Facet starts")
                 }
             }
             Section("Hugging Face") {
@@ -333,6 +409,27 @@ private struct BrowserSettings: View {
                     Text("Key that leaves a download to the browser")
                     Text("Hold it while clicking the link")
                 }
+                if key.wrappedValue != "none" {
+                    Toggle(isOn: store.bool("capture", "holdToCapture")) {
+                        Text("Take over downloads only while the key is held")
+                        Text("The other way around: the browser keeps every download but those")
+                    }
+                }
+            }
+            Section {
+                let session = store.string("capture", "browserSession")
+                Picker(selection: session) {
+                    Text("All sites").tag("all")
+                    Text("Only the sites below").tag("sites")
+                    Text("Off").tag("off")
+                    savedChoice(session.wrappedValue, unless: ["all", "sites", "off"])
+                } label: {
+                    Text("Use the browser's sign-in")
+                    Text("The cookies the extension sends along, for files that need you signed in")
+                }
+                if session.wrappedValue == "sites" {
+                    Field(title: "Sites", value: store.list("capture", "sessionSites"), prompt: "example.com")
+                }
             }
             Section {
                 Toggle("Show the Download button on videos", isOn: store.bool("capture", "videoButton"))
@@ -378,6 +475,24 @@ private struct VideoSettings: View {
                     Text("Download over several connections")
                     Text("Facet downloads the direct formats itself, then ffmpeg joins them")
                 }
+                Picker(selection: store.string("video", "audioFormat")) {
+                    Text("MP3").tag("mp3")
+                    Text("M4A").tag("m4a")
+                    Text("Opus").tag("opus")
+                    Text("FLAC").tag("flac")
+                    savedChoice(store.settings["video"]["audioFormat"].string ?? "", unless: ["mp3", "m4a", "opus", "flac"])
+                } label: {
+                    Text("Audio format")
+                    Text("What Audio only opens on in the Download Video sheet")
+                }
+                Toggle(isOn: store.bool("video", "remuxToMp4")) {
+                    Text("Save TS and MKV files as MP4")
+                    Text("Without encoding them again")
+                }
+                if store.settings["video"]["remuxToMp4"].bool == true {
+                    Toggle("Delete the original once the MP4 is checked", isOn: store.bool("video", "removeAfterRemux"))
+                }
+                Toggle("Put a playlist's videos in a folder named after it", isOn: store.bool("video", "playlistFolder"))
                 Toggle(isOn: store.bool("video", "numberPlaylistVideos")) {
                     Text("Number playlist videos")
                     Text("Each file name starts with the video's place in the playlist: 01 - Title")
@@ -530,6 +645,7 @@ private struct SoundSettings: View {
                         Text("My own file").tag("custom")
                     }
                 }
+                Toggle("When a download is added", isOn: store.bool("sounds", "onAdded"))
                 Toggle("When a download fails", isOn: store.bool("sounds", "onFailed"))
                 Toggle("When a queue finishes", isOn: store.bool("sounds", "onQueueDone"))
             }

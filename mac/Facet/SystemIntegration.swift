@@ -67,17 +67,21 @@ extension Store {
             return
         }
         let general = settings["general"]
-        let main = NSApp.windows.first { $0.isVisible && $0.identifier?.rawValue.hasPrefix("main") == true }
         guard let showDetails, general["showProgressWindow"].bool == true, !shownDetails.contains(item.id),
             !openDetails.contains(item.id),
             item.queueId != "huggingface",
-            !(general["progressWindowInBackgroundOnly"].bool == true && main?.isMiniaturized == false),
+            !(general["progressWindowInBackgroundOnly"].bool == true && mainInView),
             openDetails.count < 3
         else { return }
         shownDetails.insert(item.id)
         // Counted from now on: many downloads start in one moment, before a window is on screen.
         openDetails.insert(item.id)
         showDetails(item.id)
+    }
+
+    /// The main window is open and not minimized: the list is on screen.
+    var mainInView: Bool {
+        NSApp.windows.contains { $0.isVisible && !$0.isMiniaturized && $0.identifier?.rawValue.hasPrefix("main") == true }
     }
 
     /// Starts addresses the way the New Download field does: one gets the Download File sheet,
@@ -132,6 +136,18 @@ extension Store {
             syncDock(mainOpen: mainIsOpen)
         } onChange: {
             Task { @MainActor in self.followSettings() }
+        }
+    }
+
+    /// "Remove finished downloads as soon as they finish": the core takes them off the list when
+    /// asked, a few seconds after they finish, but for the ones a Download Complete window shows.
+    func removeFinishedAtOnce() {
+        Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(5))
+                guard settings["general"]["removeFinishedAtOnce"].bool == true else { continue }
+                _ = try? await Core.invoke("remove_just_finished", ["shown": CompleteWindow.shown])
+            }
         }
     }
 

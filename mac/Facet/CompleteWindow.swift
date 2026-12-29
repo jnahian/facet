@@ -3,15 +3,26 @@ import SwiftUI
 /// The "Download Complete" window: one for each finished download, at most three at once, as
 /// a long list can finish hundreds of files within seconds.
 @MainActor enum CompleteWindow {
-    private static var open: [NSPanel] = []
+    private static var open: [(id: String, panel: NSPanel)] = []
+
+    /// The downloads with a window on screen: "Remove finished downloads as soon as they finish"
+    /// leaves them in the list, as the window's Extract needs them there.
+    static var shown: [String] {
+        open.removeAll { !$0.panel.isVisible }
+        return open.map(\.id)
+    }
 
     /// False when the download gets no window (General › "Show a window when a download
-    /// finishes" is off, or three are open): the caller notifies instead.
-    static func show(_ item: DownloadItem) -> Bool {
+    /// finishes" is off or doesn't cover it, or three are open): the caller notifies instead.
+    static func show(_ item: DownloadItem, mainInView: Bool) -> Bool {
         // A model's files finish one after another: its queue says when all of them are done.
         if item.queueId == "huggingface" { return true }
-        open.removeAll { !$0.isVisible }
-        guard Store.shared.settings["general"]["showCompletionDialog"].bool ?? true, open.count < 3 else { return false }
+        open.removeAll { !$0.panel.isVisible }
+        let general = Store.shared.settings["general"]
+        guard general["showCompletionDialog"].bool ?? true, open.count < 3,
+            !(general["completionWindowInBackgroundOnly"].bool == true && mainInView),
+            !(general["noCompletionWindowForQueues"].bool == true && item.queueId != nil)
+        else { return false }
         weak var window: NSPanel?
         let panel = floatingPanel(NSHostingView(rootView: CompleteView(item: item) { window?.close() }), style: [.titled, .closable])
         window = panel
@@ -20,7 +31,7 @@ import SwiftUI
         let shift = CGFloat(open.count * 24)
         panel.setFrameOrigin(NSPoint(x: panel.frame.minX + shift, y: panel.frame.minY - shift))
         panel.orderFrontRegardless()
-        open.append(panel)
+        open.append((item.id, panel))
         return true
     }
 }
@@ -79,13 +90,10 @@ private struct CompleteView: View {
                     NSPasteboard.general.setString(item.fileURL.path, forType: .string)
                 }
                 .labelStyle(.iconOnly).help("Copy path")
-                if item.fileURL.pathExtension.lowercased() == "zip" {
+                if item.isArchive {
                     // Into a new folder beside the file, which then opens.
                     Button("Extract") {
-                        store.run {
-                            let folder = try await Core.invoke("extract_item", ["id": item.id], returning: String.self)
-                            NSWorkspace.shared.open(URL(fileURLWithPath: folder))
-                        }
+                        store.extract(item)
                         close()
                     }
                 }

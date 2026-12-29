@@ -146,7 +146,7 @@ struct MainView: View {
         } message: {
             Text(store.error ?? "")
         }
-        .alert("Queue Finished", isPresented: Binding(get: { store.pendingAction != nil }, set: { _ in store.pendingAction = nil })) {
+        .alert("Downloads Finished", isPresented: Binding(get: { store.pendingAction != nil }, set: { _ in store.pendingAction = nil })) {
             Button("Cancel", role: .cancel) { store.invoke("cancel_post_action") }
             Button("OK") {}
         } message: {
@@ -333,6 +333,10 @@ struct MainView: View {
                     }
                     .shortcut(.showInFinder)
                     if items.count == 1 { ToolsMenu(item: first) { openWindow(id: "tools") } }
+                    if items.count == 1, first.isArchive { Button("Extract") { store.extract(first) } }
+                }
+                if items.count == 1, first.kind == "torrent" {
+                    Button("Choose Files…") { store.torrents.append(TorrentRequest(source: "", item: first)) }
                 }
                 Button("Details") { openWindow(id: "details", value: first.id) }
                     .shortcut(.details)
@@ -367,6 +371,8 @@ struct MainView: View {
             Button("Resume All") { store.invoke("resume_all") }.shortcut(.resumeAll)
             Button("Pause All") { store.invoke("pause_all") }.shortcut(.pauseAll)
             Button("Remove Completed") { store.invoke("remove_completed") }
+            Divider()
+            WhenDoneMenu()
         }
     }
 

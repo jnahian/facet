@@ -24,6 +24,8 @@ final class Store {
     var editingItem: DownloadItem?
     /// What a finished queue is about to do to the Mac, for the alert that can cancel it.
     var pendingAction: String?
+    /// What happens once every download is done: none, sleep, shutdown or exit. Not kept when Facet quits.
+    var whenDone = "none"
     /// Downloads waiting for an answer in the Download File sheet, oldest first.
     var captures: [CaptureInfo] = []
     /// Video pages waiting for a quality in the Download Video sheet, oldest first.
@@ -131,21 +133,24 @@ final class Store {
         }
     }
 
-    /// Plays the sound for "complete", "failed" or "queue": the user's own file, or one of the
-    /// app's. The core only asks for sounds that are switched on.
+    /// Plays the sound for "complete", "failed", "queue" or "added": the user's own file, or one
+    /// of the app's. The core only asks for sounds that are switched on.
     func play(_ kind: String, completeSound: String? = nil) {
         let sounds = settings["sounds"]
         let chosen = completeSound ?? sounds["completeSound"].string ?? "classic"
         let own = switch kind {
         case "failed": sounds["customFailed"].string
         case "queue": sounds["customQueue"].string
+        case "added": sounds["customAdded"].string
         default: chosen == "custom" ? sounds["customComplete"].string : nil
         }
         let url: URL? = if let own, !own.isEmpty {
             URL(fileURLWithPath: own)
         } else {
             Bundle.main.url(
-                forResource: kind == "complete" && chosen != "classic" && chosen != "custom" ? "complete-\(chosen)" : kind,
+                // A download added sounds like Pop, as in Prism.
+                forResource: kind == "added" ? "complete-pop"
+                    : kind == "complete" && chosen != "classic" && chosen != "custom" ? "complete-\(chosen)" : kind,
                 withExtension: "wav", subdirectory: "sounds")
         }
         guard let url, let sound = NSSound(contentsOf: url, byReference: true) else { return }
@@ -166,6 +171,22 @@ final class Store {
         if Date.now.timeIntervalSince(burst.since) > 10 { burst = (.now, 0) }
         burst.count += 1
         if burst.count <= 3 { notify(title, body) }
+    }
+
+    /// "Open when finished". Checked again here, as in Prism: a folder, or a file of a type that
+    /// is shown and not run. The core's own list of types never opened decides.
+    private func openFinished(_ path: String) {
+        var folder: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &folder) else { return }
+        let url = URL(fileURLWithPath: path)
+        if folder.boolValue {
+            // A folder that is an app (from "Some.app.zip") is shown, not started.
+            if NSWorkspace.shared.isFilePackage(atPath: path) { return NSWorkspace.shared.activateFileViewerSelecting([url]) }
+        } else {
+            // A file with no type runs in Terminal, and so does a program.
+            guard !url.pathExtension.isEmpty, !FileManager.default.isExecutableFile(atPath: path) else { return }
+        }
+        NSWorkspace.shared.open(url)
     }
 
     func notify(_ title: String, _ body: String) {
@@ -217,17 +238,19 @@ final class Store {
         case .playSound(let kind): play(kind)
         case .postAction(let action, let seconds):
             let what = ["sleep": "go to sleep", "hibernate": "go to sleep", "shutdown": "shut down", "lock": "lock"][action] ?? action
-            pendingAction = "The queue has finished. This Mac will \(what) in \(seconds) seconds."
+            pendingAction = "The downloads have finished. This Mac will \(what) in \(seconds) seconds."
             showMain()
         case .exit: NSApp.terminate(nil)
         case .completed(let item):
             upsert([item])
-            if !CompleteWindow.show(item) { notifyFinished("Download complete", item.fileName) }
+            if !CompleteWindow.show(item, mainInView: mainInView) { notifyFinished("Download complete", item.fileName) }
         case .failed(let item):
             upsert([item])
             notifyFinished("Download failed", [item.fileName, item.error].compactMap { $0 }.joined(separator: "\n"))
         case .notify(let title, let body): notify(title, body)
         case .showMain: showMain()
+        case .openFile(let path): openFinished(path)
+        case .whenDone(let action): whenDone = action
         case .other: break
         }
     }

@@ -30,6 +30,9 @@ struct VideoChoice: Identifiable {
         preset("v480", "480p", "smaller files", ["height": .number(480)]),
         preset("v360", "360p", "smaller files", ["height": .number(360)]),
         preset("a-mp3", "MP3", "320 kbps", ["audioFormat": .string("mp3"), "audioBitrateKbps": .number(320)]),
+        preset("a-m4a", "M4A", "", ["audioFormat": .string("m4a")]),
+        preset("a-opus", "Opus", "", ["audioFormat": .string("opus")]),
+        preset("a-flac", "FLAC", "", ["audioFormat": .string("flac")]),
     ]
 }
 
@@ -45,6 +48,10 @@ struct VideoSheet: View {
 
     @State private var choice = ""
     @State private var audio = false
+    /// mp3, m4a, opus or flac, for "Audio only".
+    @State private var audioFormat = "mp3"
+    /// A playlist's videos go into a folder named after it.
+    @State private var playlistFolder = false
     /// Addresses of the playlist's videos to download.
     @State private var selected = Set<String>()
     @State private var oneByOne = false
@@ -83,7 +90,7 @@ struct VideoSheet: View {
     }
     private var containerName: String { container == "webm" ? "WebM" : container.uppercased() }
 
-    /// The simple model: video at a chosen quality, or MP3 audio only.
+    /// The simple model: video at a chosen quality, or the audio only in a chosen format.
     private var videoChoices: [VideoChoice] {
         let all = isVideo ? probe["choices"].array.map(VideoChoice.init) : VideoChoice.playlist
         var seen = Set<String>()
@@ -91,12 +98,14 @@ struct VideoSheet: View {
             !$0.isAudio && seen.insert("\($0.height)-\(($0.json["fps"].number ?? 0).rounded())-\($0.json["hdr"].bool ?? false)").inserted
         }
     }
-    private var mp3: VideoChoice? {
-        let all = (isVideo ? probe["choices"].array.map(VideoChoice.init) : VideoChoice.playlist).filter(\.isAudio)
-        return all.first { $0.json["audioFormat"].string == "mp3" } ?? all.first
+    private var audioChoices: [VideoChoice] {
+        (isVideo ? probe["choices"].array.map(VideoChoice.init) : VideoChoice.playlist).filter(\.isAudio)
+    }
+    private var audioChoice: VideoChoice? {
+        audioChoices.first { $0.json["audioFormat"].string == audioFormat } ?? audioChoices.first
     }
     private var picked: VideoChoice? {
-        audio ? mp3 : videoChoices.first { $0.id == choice } ?? videoChoices.first
+        audio ? audioChoice : videoChoices.first { $0.id == choice } ?? videoChoices.first
     }
 
     private var stem: String {
@@ -165,7 +174,7 @@ struct VideoSheet: View {
         .frame(width: 580)
         .frame(maxHeight: 680)
         .task { await load() }
-        .task(id: "\(target)|\(folder)|\(audio)") {
+        .task(id: "\(target)|\(folder)|\(audio)|\(audioFormat)") {
             guard !target.isEmpty else { return }
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled else { return }
@@ -236,12 +245,13 @@ struct VideoSheet: View {
                 .frame(height: min(CGFloat(entries.count) * 24, 190))
                 Toggle("One at a time", isOn: $oneByOne)
                     .help("Each video starts when the one before it is done.")
+                Toggle("In a folder named after the playlist", isOn: $playlistFolder)
             }
         }
         Section {
             Picker("Format", selection: $audio) {
                 Text("\(containerName) video").tag(false)
-                Text("MP3 audio").tag(true)
+                Text("Audio only").tag(true)
             }
             .pickerStyle(.segmented)
             if total > 1 {
@@ -261,7 +271,15 @@ struct VideoSheet: View {
         }
         Section {
             if audio {
-                LabeledContent("Audio only", value: "MP3 · 320 kbps" + (mp3?.size.map { " · ~\(bytes(Int64($0)))" } ?? ""))
+                Picker("Audio format", selection: Binding { audioChoice?.json["audioFormat"].string ?? audioFormat } set: { audioFormat = $0 }) {
+                    ForEach(audioChoices) { c in
+                        // "Audio · MP3 320 kbps" in a video's list; the playlist's are named as they are.
+                        let label = c.label.replacingOccurrences(of: "Audio · ", with: "")
+                        let size = c.size.flatMap { c.subLabel.contains("~") ? nil : " · ~\(bytes(Int64($0)))" } ?? ""
+                        Text("\(label)  \(Text(c.subLabel + size).foregroundStyle(.secondary))").tag(c.json["audioFormat"].string ?? "")
+                    }
+                }
+                .pickerStyle(.radioGroup)
             } else {
                 Picker(isPlaylist ? "Quality for every video" : "Quality", selection: $choice) {
                     ForEach(videoChoices) { c in
@@ -400,8 +418,9 @@ struct VideoSheet: View {
 
     private var downloadTitle: String {
         guard let picked else { return "Download" }
-        if isPlaylist { return audio ? "Download \(selected.count) as MP3" : "Download \(selected.count) Videos" }
-        let what = audio ? "MP3" : "\(picked.quality) \(containerName)"
+        let format = audioFormat == "opus" ? "Opus" : audioFormat.uppercased()
+        if isPlaylist { return audio ? "Download \(selected.count) as \(format)" : "Download \(selected.count) Videos" }
+        let what = audio ? format : "\(picked.quality) \(containerName)"
         if let section { return "Download \(clock(Double(section.start)))–\(clock(Double(section.end))) · \(what)" }
         return "Download \(what)"
     }
@@ -421,6 +440,8 @@ struct VideoSheet: View {
         embedChapters = video["embedChapters"].bool ?? true
         sponsor = video["sponsorblock"].string ?? "off"
         overwrite = store.settings["downloads"]["conflict"].string == "overwrite"
+        audioFormat = video["audioFormat"].string ?? "mp3"
+        playlistFolder = video["playlistFolder"].bool ?? false
         do {
             probe = try await Core.invoke("probe_video", ["url": capture.pageUrl], returning: JSONValue.self)
         } catch {
@@ -430,9 +451,10 @@ struct VideoSheet: View {
         // The preferred quality from Settings, or the closest below it.
         let preferred = video["preferredHeight"].number ?? 1080
         if isVideo {
-            // A quality picked in the browser's menu comes picked here; "Audio only" opens on MP3.
+            // A quality picked in the browser's menu comes picked here, an audio format too.
             let pre = probe["choices"].array.map(VideoChoice.init).first { $0.id == capture.preselected }
             audio = pre?.isAudio == true
+            if audio, let format = pre?.json["audioFormat"].string { audioFormat = format }
             choice = videoChoices.first { $0.id == pre?.id }?.id
                 ?? videoChoices.first { $0.height <= preferred }?.id ?? videoChoices.first?.id ?? ""
         } else {
@@ -444,7 +466,7 @@ struct VideoSheet: View {
     private func confirm(_ mode: [String: Any]) {
         guard let picked else { return }
         let options: [String: Any] = [
-            "container": container, "audioFormat": "mp3",
+            "container": container, "audioFormat": audioFormat,
             "embedSubtitles": subs, "writeSubtitles": saveSubs, "subtitleFormat": subFormat, "subLangs": wantedLangs,
             "embedThumbnail": thumb, "embedMetadata": meta, "embedChapters": embedChapters,
             "sponsorblock": ["mode": sponsor, "categories": ["sponsor", "selfpromo", "interaction"]] as [String: Any],
@@ -458,6 +480,7 @@ struct VideoSheet: View {
                 return ["url": url, "title": entry["title"].any, "index": index + 1]
             },
             "oneAtATime": isPlaylist && oneByOne,
+            "playlistFolder": playlistFolder,
             "mode": mode,
         ]
         if !folder.isEmpty { decision["saveDir"] = folder }
