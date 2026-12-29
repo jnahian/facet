@@ -94,10 +94,33 @@ struct DownloadsMenu: View {
         Button("Empty Trash") { store.invoke("empty_trash") }
             .shortcut(.emptyTrash)
             .disabled(!trash || !store.items.values.contains(where: \.trashed))
+        Divider()
+        WhenDoneMenu()
     }
 
     private func status(_ item: DownloadItem) -> Status {
         store.progress[item.id]?.status ?? item.status
+    }
+}
+
+/// "When Downloads Finish": once, after the downloads that run and wait now. Facet starts without it.
+struct WhenDoneMenu: View {
+    private var store = Store.shared
+
+    var body: some View {
+        Picker("When Downloads Finish", selection: Binding { store.whenDone } set: { action in
+            store.run {
+                try await Core.invoke("set_when_done", ["action": ["type": action]])
+                // The core says so in an event too; a menu left open shows it at once.
+                store.whenDone = action
+            }
+        }) {
+            Text("Do Nothing").tag("none")
+            Divider()
+            Text("Sleep").tag("sleep")
+            Text("Shut Down").tag("shutdown")
+            Text("Quit Facet").tag("exit")
+        }
     }
 }
 

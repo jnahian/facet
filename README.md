@@ -55,7 +55,7 @@ Facet's interface is in English only.
 | ![Download File sheet](docs/screenshots/facet/download-file.png) | ![Download details](docs/screenshots/facet/details.png) |
 | **Download File**: name, folder and category before it starts | **Details**: every connection, the file map and the speed |
 | ![Video sheet](docs/screenshots/facet/video.png) | ![Model sheet](docs/screenshots/facet/model.png) |
-| **Video**: MP4 in the quality you pick, or the MP3 only | **AI models**: one version of a model from Hugging Face |
+| **Video**: MP4 in the quality you pick, or the audio only | **AI models**: one version of a model from Hugging Face |
 
 <p align="center">
   <img src="docs/screenshots/facet/complete.png" width="500" alt="The Download Complete panel">

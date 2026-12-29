@@ -121,6 +121,7 @@ private struct MenuBarMenu: View {
         Divider()
         Button("Resume All") { store.invoke("resume_all") }.shortcut(.resumeAll)
         Button("Pause All") { store.invoke("pause_all") }.shortcut(.pauseAll)
+        WhenDoneMenu()
         Divider()
         Button("Quit Facet") { NSApp.terminate(nil) }.keyboardShortcut("q")
     }
@@ -133,6 +134,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         Store.shared.closeMainAtStart()
         Store.shared.followSettings()
         Store.shared.followMenuBarMenu()
+        Store.shared.removeFinishedAtOnce()
         _ = updates
     }
 

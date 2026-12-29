@@ -22,7 +22,8 @@ struct TorrentNode: Identifiable {
     }
 }
 
-/// "Add torrent": the torrent's files, where they go and when they start.
+/// "Add torrent": the torrent's files, where they go and when they start. For a torrent already
+/// in the list ("Choose Files…") only its files, to change which ones it downloads.
 struct TorrentSheet: View {
     let request: TorrentRequest
     private var store = Store.shared
@@ -75,6 +76,7 @@ struct TorrentSheet: View {
                         .buttonStyle(.link)
                     }
                 }
+                if request.item == nil {
                 Section {
                     LabeledContent("Save to") {
                         Text((folder as NSString).abbreviatingWithTildeInPath).lineLimit(1).truncationMode(.head)
@@ -90,6 +92,7 @@ struct TorrentSheet: View {
                     .onChange(of: category) {
                         if !folderChosen { folder = store.folder(for: category) }
                     }
+                }
                 }
             }
             .formStyle(.grouped)
@@ -143,6 +146,19 @@ struct TorrentSheet: View {
             if lowSpace {
                 Text("Not enough free space").font(.callout).foregroundStyle(.red)
             }
+            if let item = request.item {
+                // More files start a finished torrent again; the ones it has are checked, not downloaded again.
+                Button("Save") { save(item) }
+                    .keyboardShortcut(.defaultAction).prominentGlassButton()
+                    .disabled(!ready)
+            } else {
+                addButtons
+            }
+        }
+        .padding([.horizontal, .bottom], 20)
+    }
+
+    @ViewBuilder private var addButtons: some View {
             Menu("Download Later") {
                 Section("Add to queue") {
                     ForEach(store.queues) { queue in
@@ -157,28 +173,38 @@ struct TorrentSheet: View {
             Button("Start Download") { add(["type": "now"]) }
                 .keyboardShortcut(.defaultAction).prominentGlassButton()
                 .disabled(!ready || lowSpace)
-        }
-        .padding([.horizontal, .bottom], 20)
     }
 
     private func close() {
         store.torrents.removeAll { $0.id == request.id }
     }
 
+    private struct Files: Decodable {
+        let meta: TorrentMeta
+        let selected: [Int]
+    }
+
     private func load() async {
-        folder = store.folder(for: category)
+        folder = request.item?.saveDir ?? store.folder(for: category)
         do {
-            let link = request.source
-            if link.lowercased().hasPrefix("magnet:") || link.lowercased().hasPrefix("http") {
-                source = ["type": "url", "value": link]
+            let meta: TorrentMeta
+            if let item = request.item {
+                let files = try await Core.invoke("torrent_files", ["id": item.id], returning: Files.self)
+                meta = files.meta
+                selected = Set(files.selected)
             } else {
-                source = ["type": "file", "value": try Data(contentsOf: URL(fileURLWithPath: link)).base64EncodedString()]
+                let link = request.source
+                if link.lowercased().hasPrefix("magnet:") || link.lowercased().hasPrefix("http") {
+                    source = ["type": "url", "value": link]
+                } else {
+                    source = ["type": "file", "value": try Data(contentsOf: URL(fileURLWithPath: link)).base64EncodedString()]
+                }
+                meta = try await Core.invoke("inspect_torrent", ["source": source], returning: TorrentMeta.self)
+                selected = Set(meta.files.map(\.index))
             }
-            let meta = try await Core.invoke("inspect_torrent", ["source": source], returning: TorrentMeta.self)
             var root = TorrentNode(id: "", name: "")
             for file in meta.files { root.insert(file.path.split(separator: "/")[...], file: file) }
             tree = root.children
-            selected = Set(meta.files.map(\.index))
             open = Set(tree.filter { !$0.children.isEmpty }.prefix(3).map(\.id))
             // The category of the biggest file.
             let ext = (meta.files.max { $0.size < $1.size }?.path as NSString?)?.pathExtension.lowercased() ?? ""
@@ -188,6 +214,19 @@ struct TorrentSheet: View {
             self.meta = meta
         } catch {
             self.error = error.localizedDescription
+        }
+    }
+
+    private func save(_ item: DownloadItem) {
+        busy = true
+        Task {
+            do {
+                try await Core.invoke("set_torrent_files", ["id": item.id, "files": selected.sorted()])
+                close()
+            } catch {
+                failure = error.localizedDescription
+            }
+            busy = false
         }
     }
 
